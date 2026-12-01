@@ -990,26 +990,41 @@ const ErrorReport = ({ filters, setFilters }) => {
         const centerAlign = { horizontal: 'center', vertical: 'middle' };
         const leftAlign = { horizontal: 'left', vertical: 'middle' };
 
-        // Copy column dimensions
-        worksheet.columns = templateSheet.columns.map(col => ({
+        // Copy column dimensions and append columns for Question Type & Statement (before Top%)
+        const baseCols = templateSheet.columns.map(col => ({
             key: col.key,
             width: col.width
         }));
+        const topPercColWidth = baseCols[9]?.width || 12;
+        if (baseCols.length >= 10) {
+            baseCols[9] = { width: 18 }; // Question Type
+            baseCols[10] = { width: 24 }; // Statement
+            baseCols[11] = { width: topPercColWidth }; // Top%
+        }
+        worksheet.columns = baseCols;
 
-        // Copy rows 1 to 5
+        // Copy rows 1 to 5 across all 12 columns
         for (let r = 1; r <= 5; r++) {
             const srcRow = templateSheet.getRow(r);
             const destRow = worksheet.getRow(r);
             destRow.height = srcRow.height;
-            
+
             srcRow.eachCell({ includeEmpty: true }, (cell, colNumber) => {
                 const destCell = destRow.getCell(colNumber);
                 destCell.value = cell.value;
                 destCell.style = cell.style;
             });
+
+            const tailStyle = srcRow.getCell(10)?.style;
+            if (tailStyle) {
+                [11, 12].forEach(extraCol => {
+                    const extraCell = destRow.getCell(extraCol);
+                    extraCell.style = tailStyle;
+                });
+            }
         }
 
-        // Copy merges for rows 1 to 5
+        // Copy merges for rows 1 to 5 (extending trailing J merges to L)
         if (templateSheet.model && templateSheet.model.merges) {
             templateSheet.model.merges.forEach(merge => {
                 const match = merge.match(/^([A-Z]+)(\d+):([A-Z]+)(\d+)$/);
@@ -1017,7 +1032,8 @@ const ErrorReport = ({ filters, setFilters }) => {
                     const r1 = parseInt(match[2]);
                     const r2 = parseInt(match[4]);
                     if (r1 <= 5 && r2 <= 5) {
-                        worksheet.mergeCells(merge);
+                        const endCol = match[3] === 'J' ? 'L' : match[3];
+                        worksheet.mergeCells(`${match[1]}${r1}:${endCol}${r2}`);
                     }
                 }
             });
@@ -1037,7 +1053,7 @@ const ErrorReport = ({ filters, setFilters }) => {
 
         // Write headers on row 5
         const headers = [
-            'S.No', 'Test type', 'Date', 'Test Name', 'Q.No', 'W/U', 'Subject', 'Topic', 'Sub Topic', 'Top%'
+            'S.No', 'Test type', 'Date', 'Test Name', 'Q.No', 'W/U', 'Subject', 'Topic', 'Sub Topic', 'Question Type', 'Statement', 'Top%'
         ];
         headers.forEach((h, index) => {
             const cell = worksheet.getCell(5, index + 1);
@@ -1086,13 +1102,15 @@ const ErrorReport = ({ filters, setFilters }) => {
                 row.getCell(7).value = q.Subject || '';
                 row.getCell(8).value = q.Topic || '';
                 row.getCell(9).value = q.Sub_Topic || '';
-                row.getCell(10).value = formatTopPerc(q.National_Wide_Error);
+                row.getCell(10).value = isValidMetaVal(q.Question_Type) ? q.Question_Type : '';
+                row.getCell(11).value = isValidMetaVal(q.Statement) ? q.Statement : '';
+                row.getCell(12).value = formatTopPerc(q.National_Wide_Error);
 
                 row.eachCell((cell, colIdx) => {
                     cell.border = thinBorder;
                     cell.font = { name: 'Bookman Old Style', size: 10 };
 
-                    if (colIdx === 8 || colIdx === 9) {
+                    if (colIdx === 8 || colIdx === 9 || colIdx === 11) {
                         cell.alignment = leftAlign;
                     } else {
                         cell.alignment = centerAlign;
