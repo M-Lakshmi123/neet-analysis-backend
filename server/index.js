@@ -1558,37 +1558,104 @@ app.get('/api/erp/filters', async (req, res) => {
     }
 });
 
+// Shared helper to build UPPER(TRIM(field)) IN (...) filter clauses for ERP queries
+const buildErpInClause = (field, value) => {
+    if (!value || value === 'All' || value === 'ALL' || value === '__ALL__') return null;
+    const valArray = Array.isArray(value) ? value : [value];
+
+    let selection = [...valArray];
+    if (field === 'Stream') {
+        const groups = {
+            'JR ELITE': ['JR ELITE', 'JR ELITE & AIIMS'],
+            'JR AIIMS': ['JR AIIMS', 'JR ELITE & AIIMS'],
+            'SR ELITE': ['SR ELITE', 'SR_ELITE_SET_01', 'SR_ELITE_SET_02']
+        };
+        valArray.forEach(v => {
+            if (groups[v]) {
+                selection = [...new Set([...selection, ...groups[v]])];
+            }
+        });
+    }
+
+    const cleanValues = selection
+        .map(v => v ? v.toString().trim().toUpperCase().replace(/'/g, "''") : '')
+        .filter(v => Boolean(v) && v !== 'ALL' && v !== '__ALL__');
+    if (cleanValues.length === 0) return null;
+    return `UPPER(TRIM(${field})) IN(${cleanValues.map(v => `'${v}'`).join(',')})`;
+};
+
+// Get cascading Question Metadata Filter Options (Topic, Sub_Topic, Question_Type, Statement) for Error Report
+app.get('/api/erp/question-filters', async (req, res) => {
+    try {
+        const year = req.query.academicYear || '2026';
+        const pool = await connectToDb(year);
+        const { branch, campus, stream, testType, test, topAll, subject, topic, subTopic, questionType } = req.query;
+
+        const baseClauses = [`(UPPER(TRIM(W_U)) = 'W' OR UPPER(TRIM(W_U)) = 'U')`];
+        const pushClause = (target, field, value) => {
+            const c = buildErpInClause(field, value);
+            if (c) target.push(c);
+        };
+
+        pushClause(baseClauses, 'Branch', branch || campus);
+        pushClause(baseClauses, 'Stream', stream);
+        pushClause(baseClauses, 'Test_Type', testType);
+        pushClause(baseClauses, 'Test', test);
+        pushClause(baseClauses, 'Top_ALL', topAll);
+        pushClause(baseClauses, 'Subject', subject);
+
+        const queryDistinctMeta = async (column, extraClauses = []) => {
+            const allClauses = [
+                ...baseClauses,
+                ...extraClauses,
+                `${column} IS NOT NULL`,
+                `TRIM(${column}) != ''`,
+                `TRIM(${column}) != '--'`
+            ];
+            const q = `SELECT DISTINCT TRIM(${column}) AS val FROM ERP_REPORT WHERE ${allClauses.join(' AND ')} ORDER BY val`;
+            const result = await pool.request().query(q);
+            return (result.recordset || []).map(r => r.val).filter(Boolean);
+        };
+
+        const topicExtra = [];
+        const subTopicExtra = [];
+        pushClause(subTopicExtra, 'Topic', topic);
+
+        const qTypeExtra = [...subTopicExtra];
+        pushClause(qTypeExtra, 'Sub_Topic', subTopic);
+
+        const stmtExtra = [...qTypeExtra];
+        pushClause(stmtExtra, 'Question_Type', questionType);
+
+        const [topics, subTopics, questionTypes, statements] = await Promise.all([
+            queryDistinctMeta('Topic', topicExtra),
+            queryDistinctMeta('Sub_Topic', subTopicExtra),
+            queryDistinctMeta('Question_Type', qTypeExtra),
+            queryDistinctMeta('Statement', stmtExtra)
+        ]);
+
+        res.json({ topics, subTopics, questionTypes, statements });
+    } catch (err) {
+        console.error("[ERP Question Filters] ERROR:", err);
+        res.status(500).json({ error: "Server Error", details: err.message });
+    }
+});
+
 // Get ERP Data Report
 app.all('/api/erp/report', async (req, res) => {
     try {
         const params = req.body && Object.keys(req.body).length > 0 ? { ...req.query, ...req.body } : req.query;
         const year = params.academicYear || '2026';
         const pool = await connectToDb(year);
-        const { campus, stream, test, testType, topAll, studentSearch, quickSearch } = params;
+        const {
+            campus, stream, test, testType, topAll, studentSearch, quickSearch,
+            subject, topic, subTopic, questionType, statement
+        } = params;
 
         let clauses = [];
         const addClause = (field, value) => {
-            if (!value || value === 'All' || value === '__ALL__') return;
-            const valArray = Array.isArray(value) ? value : [value];
-
-            // --- STREAM GROUPING LOGIC ---
-            let selection = [...valArray];
-            if (field === 'Stream') {
-                const groups = {
-                    'JR ELITE': ['JR ELITE', 'JR ELITE & AIIMS'],
-                    'JR AIIMS': ['JR AIIMS', 'JR ELITE & AIIMS'],
-                    'SR ELITE': ['SR ELITE', 'SR_ELITE_SET_01', 'SR_ELITE_SET_02']
-                };
-                valArray.forEach(v => {
-                    if (groups[v]) {
-                        selection = [...new Set([...selection, ...groups[v]])];
-                    }
-                });
-            }
-
-            const cleanValues = selection.map(v => v ? v.toString().trim().toUpperCase().replace(/'/g, "''") : '').filter(Boolean);
-            if (cleanValues.length === 0) return;
-            clauses.push(`UPPER(TRIM(${field})) IN(${cleanValues.map(v => `'${v}'`).join(',')})`);
+            const c = buildErpInClause(field, value);
+            if (c) clauses.push(c);
         };
 
         // Map filters to ERP columns
@@ -1600,6 +1667,11 @@ app.all('/api/erp/report', async (req, res) => {
         addClause('Test', test);
         addClause('Test_Type', testType);
         addClause('Top_ALL', topAll);
+        addClause('Subject', subject);
+        addClause('Topic', topic);
+        addClause('Sub_Topic', subTopic);
+        addClause('Question_Type', questionType);
+        addClause('Statement', statement);
 
         const sSearch = Array.isArray(studentSearch) ? studentSearch : (studentSearch ? [studentSearch] : []);
         const cleanIds = sSearch.map(id => id ? id.toString().trim().toUpperCase().replace(/'/g, "''") : '').filter(v => Boolean(v) && v !== '__ALL__' && v !== 'SELECT_ALL');

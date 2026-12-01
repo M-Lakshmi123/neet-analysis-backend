@@ -23,10 +23,35 @@ const getSubjectOrder = (subject) => {
     return SUBJECT_ORDER[s] || 99;
 };
 
+const normalizeMetaVal = (val) => String(val || '').trim().toUpperCase();
+const isValidMetaVal = (val) => {
+    const s = String(val || '').trim();
+    return s !== '' && s !== '--' && s.toUpperCase() !== 'NULL';
+};
+const matchesMultiSelect = (qVal, selectedOpts) => {
+    if (!selectedOpts || selectedOpts.length === 0) return true;
+    const normQ = normalizeMetaVal(qVal);
+    return selectedOpts.some(opt => normalizeMetaVal(opt.value) === normQ);
+};
+const toSelectOptions = (values) =>
+    [...new Set(values.map(v => String(v || '').trim()).filter(isValidMetaVal))]
+        .sort((a, b) => a.localeCompare(b))
+        .map(v => ({ value: v, label: v }));
+
 const ErrorReport = ({ filters, setFilters }) => {
     const { userData, isAdmin } = useAuth();
     // Use props filters
     const [subjectFilter, setSubjectFilter] = useState({ value: 'ALL', label: 'All Subjects' });
+    const [topicFilter, setTopicFilter] = useState([]);
+    const [subTopicFilter, setSubTopicFilter] = useState([]);
+    const [questionTypeFilter, setQuestionTypeFilter] = useState([]);
+    const [statementFilter, setStatementFilter] = useState([]);
+    const [remoteQuestionOptions, setRemoteQuestionOptions] = useState({
+        topics: [],
+        subTopics: [],
+        questionTypes: [],
+        statements: []
+    });
     const [topLimitFilter, setTopLimitFilter] = useState({ value: 100, label: 'Top 100 Students' });
     const [reportData, setReportData] = useState([]);
     const [loading, setLoading] = useState(false);
@@ -59,10 +84,65 @@ const ErrorReport = ({ filters, setFilters }) => {
         { value: 'ALL', label: 'All Students' }
     ];
 
+    const filterScopeKey = JSON.stringify({
+        academicYear: filters.academicYear,
+        stream: filters.stream,
+        testType: filters.testType,
+        test: filters.test
+    });
+
+    // Clear question-level selections when test scope changes
+    useEffect(() => {
+        setTopicFilter([]);
+        setSubTopicFilter([]);
+        setQuestionTypeFilter([]);
+        setStatementFilter([]);
+    }, [filterScopeKey]);
+
     // Clear Report Data when filters change to avoid mismatch
     useEffect(() => {
         setReportData([]);
     }, [filters]);
+
+    // Preload question filter options from server before View Report is clicked
+    useEffect(() => {
+        if (reportData.length > 0) return;
+        const hasScope = (filters.test && filters.test.length > 0) || (filters.testType && filters.testType.length > 0);
+        if (!hasScope) {
+            setRemoteQuestionOptions({ topics: [], subTopics: [], questionTypes: [], statements: [] });
+            return;
+        }
+
+        const controller = new AbortController();
+        const fetchQuestionFilterOptions = async () => {
+            try {
+                const params = buildQueryParams(filters);
+                if (subjectFilter.value !== 'ALL') params.append('subject', subjectFilter.value);
+                topicFilter.forEach(opt => params.append('topic', opt.value));
+                subTopicFilter.forEach(opt => params.append('subTopic', opt.value));
+                questionTypeFilter.forEach(opt => params.append('questionType', opt.value));
+
+                const res = await fetch(`${API_URL}/api/erp/question-filters?${params.toString()}`, {
+                    signal: controller.signal
+                });
+                if (!res.ok) return;
+                const data = await res.json();
+                setRemoteQuestionOptions({
+                    topics: toSelectOptions(data.topics || []),
+                    subTopics: toSelectOptions(data.subTopics || []),
+                    questionTypes: toSelectOptions(data.questionTypes || []),
+                    statements: toSelectOptions(data.statements || [])
+                });
+            } catch (err) {
+                if (err.name !== 'AbortError') {
+                    console.warn('Question filter preload skipped:', err.message);
+                }
+            }
+        };
+
+        fetchQuestionFilterOptions();
+        return () => controller.abort();
+    }, [filters, reportData.length, subjectFilter, topicFilter, subTopicFilter, questionTypeFilter]);
 
     // Handle View Report Button Click
     const handleViewReport = async () => {
@@ -222,10 +302,78 @@ const ErrorReport = ({ filters, setFilters }) => {
         }
     };
 
-    // Apply Subject Filter
+    // Cascading question-level options derived from loaded reportData (or server preload before View Report)
+    const questionFilterOptions = React.useMemo(() => {
+        if (!reportData || reportData.length === 0) {
+            return remoteQuestionOptions;
+        }
+
+        const allQuestions = [];
+        reportData.forEach(student => {
+            student.tests.forEach(test => {
+                test.questions.forEach(q => allQuestions.push(q));
+            });
+        });
+
+        const afterSubject = subjectFilter.value === 'ALL'
+            ? allQuestions
+            : allQuestions.filter(q => normalizeMetaVal(q.Subject) === subjectFilter.value);
+        const afterTopic = afterSubject.filter(q => matchesMultiSelect(q.Topic, topicFilter));
+        const afterSubTopic = afterTopic.filter(q => matchesMultiSelect(q.Sub_Topic, subTopicFilter));
+        const afterQuestionType = afterSubTopic.filter(q => matchesMultiSelect(q.Question_Type, questionTypeFilter));
+
+        return {
+            topics: toSelectOptions(afterSubject.map(q => q.Topic)),
+            subTopics: toSelectOptions(afterTopic.map(q => q.Sub_Topic)),
+            questionTypes: toSelectOptions(afterSubTopic.map(q => q.Question_Type)),
+            statements: toSelectOptions(afterQuestionType.map(q => q.Statement))
+        };
+    }, [reportData, remoteQuestionOptions, subjectFilter, topicFilter, subTopicFilter, questionTypeFilter]);
+
+    // Prune invalid cascading selections when upstream filters narrow available options
+    useEffect(() => {
+        if (reportData.length === 0) return;
+        const pruneSelection = (current, validOptions, setter) => {
+            if (current.length === 0) return;
+            const validSet = new Set(validOptions.map(o => normalizeMetaVal(o.value)));
+            const next = current.filter(opt => validSet.has(normalizeMetaVal(opt.value)));
+            if (next.length !== current.length) {
+                setter(next);
+            }
+        };
+        pruneSelection(topicFilter, questionFilterOptions.topics, setTopicFilter);
+        pruneSelection(subTopicFilter, questionFilterOptions.subTopics, setSubTopicFilter);
+        pruneSelection(questionTypeFilter, questionFilterOptions.questionTypes, setQuestionTypeFilter);
+        pruneSelection(statementFilter, questionFilterOptions.statements, setStatementFilter);
+    }, [reportData.length, questionFilterOptions, topicFilter, subTopicFilter, questionTypeFilter, statementFilter]);
+
+    const hasActiveQuestionFilters =
+        subjectFilter.value !== 'ALL' ||
+        topicFilter.length > 0 ||
+        subTopicFilter.length > 0 ||
+        questionTypeFilter.length > 0 ||
+        statementFilter.length > 0;
+
+    const handleClearQuestionFilters = () => {
+        setSubjectFilter(subjectOptions[0]);
+        setTopicFilter([]);
+        setSubTopicFilter([]);
+        setQuestionTypeFilter([]);
+        setStatementFilter([]);
+    };
+
+    // Apply Subject, Topic, Sub Topic, Question Type, and Statement Filters
     const getFilteredQuestions = (questions) => {
-        if (subjectFilter.value === 'ALL') return questions;
-        return questions.filter(q => q.Subject && q.Subject.toUpperCase() === subjectFilter.value);
+        return questions.filter(q => {
+            if (subjectFilter.value !== 'ALL' && normalizeMetaVal(q.Subject) !== subjectFilter.value) {
+                return false;
+            }
+            if (!matchesMultiSelect(q.Topic, topicFilter)) return false;
+            if (!matchesMultiSelect(q.Sub_Topic, subTopicFilter)) return false;
+            if (!matchesMultiSelect(q.Question_Type, questionTypeFilter)) return false;
+            if (!matchesMultiSelect(q.Statement, statementFilter)) return false;
+            return true;
+        });
     };
 
     // Helper: Load Image with memory-safe downsampling to prevent ArrayBuffer overflow
@@ -458,6 +606,9 @@ const ErrorReport = ({ filters, setFilters }) => {
 
         // Iterate Tests
         for (const test of student.tests) {
+            const filteredQs = getFilteredQuestions(test.questions);
+            if (filteredQs.length === 0) continue;
+
             // Check space
             // Test Title Header
             if (yPos + 15 > pageHeight - margin) {
@@ -524,9 +675,6 @@ const ErrorReport = ({ filters, setFilters }) => {
                 currentX += col.w;
             });
             yPos += 8;
-
-            // FILTER QUESTIONS BEFORE LOOP
-            const filteredQs = getFilteredQuestions(test.questions);
 
             for (let i = 0; i < filteredQs.length; i++) {
                 const q = filteredQs[i];
@@ -739,11 +887,17 @@ const ErrorReport = ({ filters, setFilters }) => {
 
     const displayedStudents = React.useMemo(() => {
         if (!reportData || reportData.length === 0) return [];
-        if (topLimitFilter.value === 'ALL') return reportData;
-        const limitNum = Number(topLimitFilter.value);
-        if (isNaN(limitNum) || limitNum <= 0) return reportData;
-        return reportData.slice(0, limitNum);
-    }, [reportData, topLimitFilter]);
+        let topSliced = reportData;
+        if (topLimitFilter.value !== 'ALL') {
+            const limitNum = Number(topLimitFilter.value);
+            if (!isNaN(limitNum) && limitNum > 0) {
+                topSliced = reportData.slice(0, limitNum);
+            }
+        }
+        return topSliced.filter(student =>
+            student.tests.some(test => getFilteredQuestions(test.questions).length > 0)
+        );
+    }, [reportData, topLimitFilter, subjectFilter, topicFilter, subTopicFilter, questionTypeFilter, statementFilter]);
 
     const generatePDF = async (limitCount = null) => {
         if (reportData.length === 0) return;
@@ -752,7 +906,11 @@ const ErrorReport = ({ filters, setFilters }) => {
 
         // Determine target students: if limitCount passed, slice; otherwise use displayedStudents
         const actualLimit = typeof limitCount === 'number' ? limitCount : null;
-        const targetStudents = actualLimit ? reportData.slice(0, actualLimit) : displayedStudents;
+        const targetStudents = actualLimit
+            ? reportData.slice(0, actualLimit).filter(student =>
+                student.tests.some(test => getFilteredQuestions(test.questions).length > 0)
+            )
+            : displayedStudents;
 
         try {
             const [impactFont, bookmanFont, bookmanBoldFont] = await Promise.all([
@@ -1139,9 +1297,57 @@ const ErrorReport = ({ filters, setFilters }) => {
                             </div>
                         )}
                     </div>
+
+                    {/* Row 3: Question Metadata Filters (Topic, Sub Topic, Question Type, Statement) */}
+                    <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '12px', paddingTop: '10px', borderTop: '1px solid #f0f0f0' }}>
+                        {[
+                            { label: 'Topic', placeholder: 'All Topics', options: questionFilterOptions.topics, value: topicFilter, onChange: setTopicFilter, width: '240px' },
+                            { label: 'Sub Topic', placeholder: 'All Sub Topics', options: questionFilterOptions.subTopics, value: subTopicFilter, onChange: setSubTopicFilter, width: '240px' },
+                            { label: 'Question Type', placeholder: 'All Question Types', options: questionFilterOptions.questionTypes, value: questionTypeFilter, onChange: setQuestionTypeFilter, width: '210px' },
+                            { label: 'Statement', placeholder: 'All Statements', options: questionFilterOptions.statements, value: statementFilter, onChange: setStatementFilter, width: '220px' }
+                        ].map((cfg) => (
+                            <div key={cfg.label} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                <span style={{ fontWeight: 'bold', fontSize: '13px', color: '#333', whiteSpace: 'nowrap' }}>{cfg.label}:</span>
+                                <div style={{ minWidth: cfg.width, maxWidth: '300px' }}>
+                                    <Select
+                                        isMulti
+                                        isSearchable
+                                        closeMenuOnSelect={false}
+                                        options={cfg.options}
+                                        value={cfg.value}
+                                        onChange={(selected) => cfg.onChange(selected || [])}
+                                        placeholder={cfg.placeholder}
+                                        noOptionsMessage={() => reportData.length === 0 ? 'Click "View Report" or select a Test' : 'No options'}
+                                        styles={{
+                                            control: (base) => ({ ...base, minHeight: '36px', fontSize: '13px' }),
+                                            menu: (base) => ({ ...base, zIndex: 50, fontSize: '13px' })
+                                        }}
+                                    />
+                                </div>
+                            </div>
+                        ))}
+
+                        {hasActiveQuestionFilters && (
+                            <button
+                                onClick={handleClearQuestionFilters}
+                                style={{
+                                    padding: '7px 14px',
+                                    borderRadius: '4px',
+                                    border: '1px solid #dc3545',
+                                    backgroundColor: '#fff5f5',
+                                    color: '#c92a2a',
+                                    fontWeight: 'bold',
+                                    fontSize: '12px',
+                                    cursor: 'pointer'
+                                }}
+                            >
+                                Clear Question Filters
+                            </button>
+                        )}
+                    </div>
                 </div>
 
-                <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px solid #eee', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px solid #eee', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                     <span style={{ fontWeight: 'bold', color: '#333' }}>
                         {reportData.length > 0 
                             ? `${reportData.length} Student(s) Total | Displaying ${topLimitFilter.value !== 'ALL' ? `Top ${displayedStudents.length}` : `All ${displayedStudents.length}`} Student(s)`
@@ -1156,6 +1362,12 @@ const ErrorReport = ({ filters, setFilters }) => {
             </div>
 
             <LoadingTimer isLoading={loading} />
+
+            {!loading && reportData.length > 0 && displayedStudents.length === 0 && (
+                <div style={{ textAlign: 'center', margin: '20px auto', maxWidth: '700px', padding: '20px', backgroundColor: '#fff', borderRadius: '6px', boxShadow: '0 2px 6px rgba(0,0,0,0.12)', fontFamily: 'Arial, sans-serif', color: '#333' }}>
+                    <strong>No questions match the selected Subject / Topic / Sub Topic / Question Type / Statement filters.</strong>
+                </div>
+            )}
 
             {!loading && displayedStudents.map((student, sIdx) => {
 
@@ -1318,7 +1530,19 @@ const ErrorReport = ({ filters, setFilters }) => {
                                                             <tbody>
                                                                 <tr>
                                                                     <td style={{ width: '50%', borderRight: '1px solid black', verticalAlign: 'top', padding: 0 }}>
-                                                                        <div style={{ padding: '4px', fontSize: '10px', fontWeight: 'bold', color: '#666' }}>Q.{q.Q_No}</div>
+                                                                        <div style={{ padding: '4px', fontSize: '10px', fontWeight: 'bold', color: '#666', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                                                            <span>Q.{q.Q_No}</span>
+                                                                            {isValidMetaVal(q.Question_Type) && (
+                                                                                <span style={{ backgroundColor: '#eef2ff', color: '#3730a3', border: '1px solid #c7d2fe', borderRadius: '3px', padding: '1px 5px', fontSize: '9px' }}>
+                                                                                    {q.Question_Type}
+                                                                                </span>
+                                                                            )}
+                                                                            {isValidMetaVal(q.Statement) && (
+                                                                                <span style={{ backgroundColor: '#ecfdf5', color: '#065f46', border: '1px solid #a7f3d0', borderRadius: '3px', padding: '1px 5px', fontSize: '9px' }}>
+                                                                                    {q.Statement}
+                                                                                </span>
+                                                                            )}
+                                                                        </div>
                                                                         <div style={{ textAlign: 'center', paddingBottom: '10px' }}>
                                                                             {q.Q_URL ? (
                                                                                 <img src={q.Q_URL} style={{ width: '100%', maxWidth: '450px', height: 'auto', display: 'block', margin: '0 auto' }} alt="Q" />

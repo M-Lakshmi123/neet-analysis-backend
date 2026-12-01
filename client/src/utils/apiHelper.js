@@ -1,15 +1,21 @@
 const BACKEND_SERVICES = [
-    'https://neet-backend-3oxu.onrender.com',
-    'https://neet-backend-v2.onrender.com'
+    'https://neet-backend-3oxu.onrender.com'
 ];
 
 const getActiveBackend = () => {
-    // Priority: 1. LocalSession (cached working one), 2. Env Var, 3. Render Default
+    // If an invalid or suspended backend was cached, discard it
     const cached = sessionStorage.getItem('WORKING_BACKEND_URL');
-    if (cached) return cached;
+    if (cached && !cached.includes('neet-backend-v2') && !cached.includes('localhost')) {
+        return cached;
+    }
+    if (cached && cached.includes('neet-backend-v2')) {
+        sessionStorage.removeItem('WORKING_BACKEND_URL');
+    }
 
     const envUrl = import.meta.env?.VITE_API_URL;
-    if (envUrl && !envUrl.includes('localhost')) return envUrl;
+    if (envUrl && !envUrl.includes('localhost') && !envUrl.includes('neet-backend-v2')) {
+        return envUrl;
+    }
 
     return BACKEND_SERVICES[0];
 };
@@ -24,28 +30,24 @@ export const performFailoverCheck = async () => {
     if (API_URL.includes('localhost')) return;
 
     try {
-        const response = await fetch(`${API_URL}/api/health`);
-        // If status is 503 (Render Limit) or similar failure
+        const response = await fetch(`${API_URL}/api/health`, { signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined });
         if (!response.ok && response.status !== 401) throw new Error('Service Unavailable');
     } catch (error) {
-        console.warn(`[Failover] Primary backend (${API_URL}) unavailable. Trying backup...`);
-        const nextBackend = BACKEND_SERVICES.find(url => url !== API_URL);
-        if (nextBackend) {
-            const now = Date.now();
-            const lastSwitch = Number(sessionStorage.getItem('LAST_FAILOVER_TIME')) || 0;
-
-            // If we already switched in the last 60 seconds, do not switch again/reload to avoid infinite reload loop
-            if (now - lastSwitch < 60000) {
-                console.warn(`[Failover] Already switched backends recently. Waiting for backend to spin up...`);
-                return;
+        console.warn(`[Failover] Primary backend (${API_URL}) health check failed:`, error.message);
+        const validBackends = BACKEND_SERVICES.filter(url => url !== API_URL && !url.includes('neet-backend-v2'));
+        for (const nextBackend of validBackends) {
+            try {
+                const testRes = await fetch(`${nextBackend}/api/health`, { signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined });
+                if (testRes.ok) {
+                    API_URL = nextBackend;
+                    sessionStorage.setItem('WORKING_BACKEND_URL', nextBackend);
+                    console.info(`[Failover] Switched to verified backup: ${API_URL}`);
+                    window.location.reload();
+                    return;
+                }
+            } catch (e) {
+                console.warn(`[Failover] Backup backend unreachable: ${nextBackend}`);
             }
-
-            API_URL = nextBackend;
-            sessionStorage.setItem('WORKING_BACKEND_URL', nextBackend);
-            sessionStorage.setItem('LAST_FAILOVER_TIME', String(now));
-            console.info(`[Failover] Switched to backup: ${API_URL}`);
-            // Force reload to ensure all components use the new API_URL
-            window.location.reload();
         }
     }
 };

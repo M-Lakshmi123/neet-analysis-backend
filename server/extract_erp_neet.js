@@ -694,12 +694,21 @@ async function uploadErpRows(pool, rows) {
             console.log(`  [SYNC] Uploading records... ${processed}/${total}`);
         }
 
-        // Step 1: Update existing record's Top_ALL and other metadata if it matches
+        // Step 1: Update existing record's Top_ALL and Zero Report metadata if it matches
+        const metaUpdates = [
+            `Top_ALL = '${esc(r.Top_ALL)}'`,
+            `Stream = '${esc(r.Stream)}'`,
+            `Custom_Heading = ${r.Custom_Heading ? `'${esc(r.Custom_Heading)}'` : 'NULL'}`
+        ];
+        if (r.Subject && r.Subject !== '--') metaUpdates.push(`Subject = '${esc(r.Subject)}'`);
+        if (r.Topic && r.Topic !== '--') metaUpdates.push(`Topic = '${esc(r.Topic)}'`);
+        if (r.Sub_Topic && r.Sub_Topic !== '--') metaUpdates.push(`Sub_Topic = '${esc(r.Sub_Topic)}'`);
+        if (r.Question_Type && r.Question_Type !== '--') metaUpdates.push(`Question_Type = '${esc(r.Question_Type)}'`);
+        if (r.Statement && r.Statement !== '--') metaUpdates.push(`Statement = '${esc(r.Statement)}'`);
+
         const updateSql = `
             UPDATE ERP_REPORT 
-            SET Top_ALL = '${esc(r.Top_ALL)}',
-                Stream = '${esc(r.Stream)}',
-                Custom_Heading = ${r.Custom_Heading ? `'${esc(r.Custom_Heading)}'` : 'NULL'}
+            SET ${metaUpdates.join(',\n                ')}
             WHERE STUD_ID = '${esc(r.STUD_ID)}' 
               AND Test = '${esc(r.Test)}' 
               AND Q_No = ${r.Q_No}
