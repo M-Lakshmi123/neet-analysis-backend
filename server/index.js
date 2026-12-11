@@ -966,6 +966,25 @@ app.get('/api/performance', async (req, res) => {
     }
 });
 
+// Normalize date strings (DD/MM/YYYY, DD-MM-YYYY, DD/MM/YY, YYYY-MM-DD) into canonical YYYY-MM-DD for deduplication & sorting
+const normalizeHistoryDateKey = (dateStr) => {
+    if (!dateStr) return '';
+    const trimmed = String(dateStr).trim();
+    const dmy = trimmed.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})/);
+    if (dmy) {
+        const day = dmy[1].padStart(2, '0');
+        const month = dmy[2].padStart(2, '0');
+        let year = dmy[3];
+        if (year.length === 2) year = '20' + year;
+        return `${year}-${month}-${day}`;
+    }
+    const ymd = trimmed.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (ymd) {
+        return `${ymd[1]}-${ymd[2].padStart(2, '0')}-${ymd[3].padStart(2, '0')}`;
+    }
+    return trimmed;
+};
+
 // Get Student History (Average Report)
 app.all('/api/history', async (req, res) => {
     try {
@@ -1012,19 +1031,26 @@ app.all('/api/history', async (req, res) => {
         logQuery(query, req.query);
         const result = await pool.request().query(query);
 
-        // Deduplicate history (student results)
+        // Deduplicate history (student results) by Student + Test + Canonical Date
+        // Preserves tests that share the same Test name on different dates (e.g. WT-14 on 30/11/2026 & 07/12/2026)
         const historyMap = new Map();
         result.recordset.forEach(row => {
             const sid = row.STUD_ID ? row.STUD_ID.toString().trim() : 'Unknown';
-            const testKey = row.Test ? row.Test.trim() : 'Unknown';
-            const compositeKey = `${sid}_${testKey}`;
+            const testKey = row.Test ? row.Test.trim().toUpperCase() : 'UNKNOWN';
+            const dateKey = normalizeHistoryDateKey(row.DATE);
+            const compositeKey = `${sid}|||${testKey}|||${dateKey}`;
 
-            // If duplicate for SAME student and SAME test, prefer 4-digit year dates if available
+            // If duplicate for SAME student, SAME test, and SAME canonical date, prefer 4-digit year dates if available
             if (!historyMap.has(compositeKey) || (row.DATE && row.DATE.length > (historyMap.get(compositeKey).DATE?.length || 0))) {
                 historyMap.set(compositeKey, row);
             }
         });
-        const deduplicatedHistory = Array.from(historyMap.values());
+        const deduplicatedHistory = Array.from(historyMap.values()).sort((a, b) => {
+            const da = normalizeHistoryDateKey(a.DATE);
+            const db = normalizeHistoryDateKey(b.DATE);
+            if (da !== db) return da.localeCompare(db);
+            return String(a.Test || '').localeCompare(String(b.Test || ''));
+        });
 
         if (includeExams === 'true') {
             // Fetch all exams for this context (Campus, Stream, etc.) without student filter
@@ -1042,15 +1068,23 @@ app.all('/api/history', async (req, res) => {
             `;
             const examsResult = await pool.request().query(examsQuery);
 
-            // Deduplicate exams list
+            // Deduplicate exams list by Test + Canonical Date so distinct dates with same Test name are preserved
             const examMap = new Map();
             examsResult.recordset.forEach(exam => {
-                const testKey = exam.Test ? exam.Test.trim() : 'Unknown';
-                if (!examMap.has(testKey) || (exam.DATE && exam.DATE.length > examMap.get(testKey).DATE?.length)) {
-                    examMap.set(testKey, exam);
+                if (!exam.Test || !exam.Test.trim()) return;
+                const testKey = exam.Test.trim().toUpperCase();
+                const dateKey = normalizeHistoryDateKey(exam.DATE);
+                const compositeKey = `${testKey}|||${dateKey}`;
+                if (!examMap.has(compositeKey) || (exam.DATE && exam.DATE.length > (examMap.get(compositeKey).DATE?.length || 0))) {
+                    examMap.set(compositeKey, exam);
                 }
             });
-            const deduplicatedExams = Array.from(examMap.values());
+            const deduplicatedExams = Array.from(examMap.values()).sort((a, b) => {
+                const da = normalizeHistoryDateKey(a.DATE);
+                const db = normalizeHistoryDateKey(b.DATE);
+                if (da !== db) return da.localeCompare(db);
+                return String(a.Test || '').localeCompare(String(b.Test || ''));
+            });
 
             return res.json({
                 history: deduplicatedHistory,

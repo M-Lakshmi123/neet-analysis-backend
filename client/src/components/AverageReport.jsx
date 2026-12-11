@@ -46,6 +46,61 @@ ChartJS.register(
     ChartDataLabels
 );
 
+// Canonical date key helper (dd/mm/yyyy) for matching exams that share the same Test name across dates
+const getCanonicalDateKey = (dateStr) => {
+    const formatted = formatDate(dateStr, 'dd/mm/yyyy');
+    return formatted ? formatted.trim() : '';
+};
+
+// Match a student's exam record to an exam entry using both Test name and Date
+const findMatchingExamRow = (rows, exam) => {
+    if (!rows || !exam) return null;
+    const examTest = String(exam.Test || '').trim().toUpperCase();
+    const examDateKey = getCanonicalDateKey(exam.DATE);
+
+    const exactMatch = rows.find(r =>
+        String(r.Test || '').trim().toUpperCase() === examTest &&
+        getCanonicalDateKey(r.DATE) === examDateKey
+    );
+    if (exactMatch) return exactMatch;
+
+    if (!examDateKey) {
+        return rows.find(r => String(r.Test || '').trim().toUpperCase() === examTest) || null;
+    }
+    return null;
+};
+
+// Transform student rows against the exam schedule, marking missing exams as Absent
+const mapRowsWithExams = (sRows, exams) => {
+    if (!exams || exams.length === 0) {
+        return (sRows || []).map(r => ({ ...r, isAB: false }));
+    }
+    return exams.map(exam => {
+        const existing = findMatchingExamRow(sRows, exam);
+        if (existing) {
+            return { ...existing, isAB: false };
+        }
+        return { Test: exam.Test, DATE: exam.DATE, isAB: true };
+    });
+};
+
+// Disambiguate chart/diagnostic/WhatsApp labels when the same Test name appears on multiple dates
+const getDisambiguatedTestLabels = (rows) => {
+    const counts = {};
+    (rows || []).forEach(r => {
+        const t = String(r.Test || '').trim().toUpperCase();
+        if (t) counts[t] = (counts[t] || 0) + 1;
+    });
+    return (rows || []).map(r => {
+        const rawTest = r.Test?.trim() || 'Exam';
+        if (counts[rawTest.toUpperCase()] > 1 && r.DATE) {
+            const shortDate = formatDate(r.DATE, 'dd/mm/yyyy').slice(0, 5);
+            return `${rawTest} (${shortDate})`;
+        }
+        return rawTest;
+    });
+};
+
 // Diagnostics Helper: Find primary lagging subject & test-wise marks loss
 const analyzeLaggingSubjectAndLosses = (transformedRows) => {
     if (!transformedRows || transformedRows.length === 0) return null;
@@ -69,8 +124,9 @@ const analyzeLaggingSubjectAndLosses = (transformedRows) => {
     subjects.sort((a, b) => a.pct - b.pct);
     const lagging = subjects[0];
 
-    const testLosses = transformedRows.map(row => {
-        const testName = row.Test?.trim() || '';
+    const displayLabels = getDisambiguatedTestLabels(transformedRows);
+    const testLosses = transformedRows.map((row, idx) => {
+        const testName = displayLabels[idx] || row.Test?.trim() || '';
         if (row.isAB) {
             return { testName, lossText: `AB (-${lagging.max})`, isAB: true };
         }
@@ -211,11 +267,10 @@ const generateChartImage = (transformedRows) => {
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-        const labels = [];
+        const labels = getDisambiguatedTestLabels(transformedRows);
         const totalScores = [];
 
         transformedRows.forEach(row => {
-            labels.push(row.Test?.trim() || '');
             if (!row.isAB) {
                 totalScores.push(Math.round(Number(row.Tot_720) || 0));
             } else {
@@ -1288,17 +1343,7 @@ const AverageReport = ({ filters }) => {
             const studentIds = targetStudentId ? allStudentIds.filter(id => String(id) === String(targetStudentId)) : allStudentIds;
             if (studentIds.length === 0) return;
 
-            const getTransformedRows = (sRows) => {
-                return allExams.map(exam => {
-                    const examTest = exam.Test?.trim();
-                    const existing = sRows.find(r => r.Test?.trim() === examTest);
-                    if (existing) {
-                        return { ...existing, isAB: false };
-                    } else {
-                        return { Test: exam.Test, DATE: exam.DATE, isAB: true };
-                    }
-                });
-            };
+            const getTransformedRows = (sRows) => mapRowsWithExams(sRows, allExams);
 
             if (studentIds.length === 1) {
                 setDownloadProgress({ current: 1, total: 1 });
@@ -1556,20 +1601,7 @@ const AverageReport = ({ filters }) => {
                 }
             }
 
-            const getTransformedRows = (sRows) => {
-                if (!allExams || allExams.length === 0) {
-                    return (sRows || []).map(r => ({ ...r, isAB: false }));
-                }
-                return allExams.map(exam => {
-                    const examTest = exam.Test?.trim();
-                    const existing = sRows.find(r => r.Test?.trim() === examTest);
-                    if (existing) {
-                        return { ...existing, isAB: false };
-                    } else {
-                        return { Test: exam.Test, DATE: exam.DATE, isAB: true };
-                    }
-                });
-            };
+            const getTransformedRows = (sRows) => mapRowsWithExams(sRows, allExams);
 
             // 4. Calculate student averages & SORT BY TOP MARKS OF AVERAGE (DESCENDING)
             const studentSummaries = studentIds.map(id => {
@@ -2204,16 +2236,8 @@ const AverageReport = ({ filters }) => {
     }, [previewStudentId, previewRows]);
 
     const transformedPreviewRows = useMemo(() => {
-        if (previewRows.length === 0 || allExams.length === 0) return [];
-        return allExams.map(exam => {
-            const examTest = exam.Test?.trim();
-            const existing = previewRows.find(r => r.Test?.trim() === examTest);
-            if (existing) {
-                return { ...existing, isAB: false };
-            } else {
-                return { Test: exam.Test, DATE: exam.DATE, isAB: true };
-            }
-        });
+        if (previewRows.length === 0) return [];
+        return mapRowsWithExams(previewRows, allExams);
     }, [previewRows, allExams]);
 
     const performanceDiagnostics = useMemo(() => {
@@ -2251,8 +2275,9 @@ const AverageReport = ({ filters }) => {
             : 0;
 
         const examRows = (transformedPreviewRows && transformedPreviewRows.length > 0) ? transformedPreviewRows : previewRows;
-        const examSummaryLines = examRows.map(row => {
-            const testName = row.Test?.trim() || 'Exam';
+        const examDisplayLabels = getDisambiguatedTestLabels(examRows);
+        const examSummaryLines = examRows.map((row, idx) => {
+            const testName = examDisplayLabels[idx] || row.Test?.trim() || 'Exam';
             if (row.isAB) {
                 return `• *${testName}:* AB (Absent)`;
             } else {
@@ -2288,7 +2313,7 @@ const AverageReport = ({ filters }) => {
 
     const chartData = useMemo(() => {
         if (transformedPreviewRows.length === 0) return null;
-        const labels = transformedPreviewRows.map(r => r.Test?.trim());
+        const labels = getDisambiguatedTestLabels(transformedPreviewRows);
         const total = transformedPreviewRows.map(r => r.isAB ? null : Math.round(Number(r.Tot_720) || 0));
 
         return {
@@ -2614,10 +2639,8 @@ const AverageReport = ({ filters }) => {
                                                 </tr>
                                             </thead>
                                             <tbody>
-                                                {allExams.map((exam, idx) => {
-                                                    const examTest = exam.Test?.trim();
-                                                    const row = previewRows.find(r => r.Test?.trim() === examTest);
-                                                    if (row) {
+                                                {transformedPreviewRows.map((row, idx) => {
+                                                    if (!row.isAB) {
                                                         return (
                                                             <tr key={idx}>
                                                                 <td className="td-test">{row.Test}</td>
@@ -2633,8 +2656,8 @@ const AverageReport = ({ filters }) => {
                                                     } else {
                                                         return (
                                                             <tr key={idx} className="rc-absent-row">
-                                                                <td className="td-test">{exam.Test}</td>
-                                                                <td className="td-date">{formatDate(exam.DATE)}</td>
+                                                                <td className="td-test">{row.Test}</td>
+                                                                <td className="td-date">{formatDate(row.DATE)}</td>
                                                                 <td colSpan={6} className="td-absent">Absent</td>
                                                             </tr>
                                                         );
