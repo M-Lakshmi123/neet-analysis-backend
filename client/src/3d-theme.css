@@ -974,8 +974,8 @@ tr.total-row td {
 }
 
 /* Table header text: crystal clear white contrast on dark navy headers across ALL tables */
-table th,
-thead th,
+table:not(.neet-micro-table) th,
+table:not(.neet-micro-table) thead th,
 .analysis-table th,
 .modern-table th,
 .table-main-header th,
@@ -993,8 +993,8 @@ thead th,
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8) !important;
 }
 
-table th *,
-thead th *,
+table:not(.neet-micro-table) th *,
+table:not(.neet-micro-table) thead th *,
 .analysis-table th *,
 .modern-table th *,
 .table-main-header th *,

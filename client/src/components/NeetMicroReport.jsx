@@ -24,17 +24,17 @@ const sanitizeSheetName = (name, fallback = 'Sheet') => {
 const populateNeetMicroSheet = (worksheet, testData) => {
     const students = testData.students || [];
 
-    // Exact column widths & hidden columns from Count Template.xls (44 cols: A..AR)
+    // Exact column widths & hidden columns from Count Template.xls (41 cols: A..AO, without State/Camp/Sec RANK)
     const colWidths = [
-        10.0, 32.57, 11.57, 11.57, 30.86, 7.71, 6.29, 6.29, 6.29, 6.29, 6.29, 6.29,
+        10.0, 32.57, 11.57, 11.57, 30.86, 7.71, 6.29, 6.29, 6.29,
         6.29, 6.29, 6.43, 6.43, 6.43, 6.14, 6.43, 6.43,
         6.29, 6.29, 6.43, 6.43, 6.43, 6.43, 6.43, 6.43,
         6.29, 6.29, 6.29, 6.29, 6.29, 6.29, 6.29, 6.29,
         6.29, 6.29, 6.29, 6.29, 6.29, 6.29, 6.29, 6.29
     ];
-    const hiddenCols = new Set([4, 8, 16, 24, 32, 40]); // D, H, P, X, AF, AN (1-based)
+    const hiddenCols = new Set([4, 8, 13, 21, 29, 37]); // D, H, M, U, AC, AK (1-based)
 
-    for (let c = 1; c <= 44; c++) {
+    for (let c = 1; c <= 41; c++) {
         const col = worksheet.getColumn(c);
         col.width = colWidths[c - 1];
         if (hiddenCols.has(c)) col.hidden = true;
@@ -47,16 +47,16 @@ const populateNeetMicroSheet = (worksheet, testData) => {
     worksheet.getRow(4).height = 15.0;
     worksheet.getRow(5).height = 15.75;
 
-    // Row 1: Sri Chaitanya Educational Institutions (merged A1:AR1)
-    worksheet.mergeCells(1, 1, 1, 44);
+    // Row 1: Sri Chaitanya Educational Institutions (merged A1:AO1)
+    worksheet.mergeCells(1, 1, 1, 41);
     const r1Cell = worksheet.getCell(1, 1);
     r1Cell.value = '        Sri Chaitanya Educational Institutions';
     r1Cell.font = { name: 'Impact', size: 22, bold: false, color: { argb: 'FFFF0000' } };
     r1Cell.alignment = { horizontal: 'center', vertical: 'middle' };
 
-    // Row 2: INDIA (merged A2:AR2, bottom medium teal border #33CCCC)
-    worksheet.mergeCells(2, 1, 2, 44);
-    for (let c = 1; c <= 44; c++) {
+    // Row 2: INDIA (merged A2:AO2, bottom medium teal border #33CCCC)
+    worksheet.mergeCells(2, 1, 2, 41);
+    for (let c = 1; c <= 41; c++) {
         const cell = worksheet.getCell(2, c);
         cell.font = { name: 'Tw Cen MT', size: 13, bold: true, color: { argb: 'FF000000' } };
         cell.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -64,8 +64,8 @@ const populateNeetMicroSheet = (worksheet, testData) => {
     }
     worksheet.getCell(2, 1).value = 'INDIA';
 
-    // Row 3: Test Heading (merged A3:AR3)
-    worksheet.mergeCells(3, 1, 3, 44);
+    // Row 3: Test Heading (merged A3:AO3)
+    worksheet.mergeCells(3, 1, 3, 41);
     const r3Cell = worksheet.getCell(3, 1);
     r3Cell.value = testData.microHeading || testData.test;
     r3Cell.font = { name: 'Franklin Gothic Book', size: 18, bold: true, color: { argb: 'FF000000' } };
@@ -97,42 +97,39 @@ const populateNeetMicroSheet = (worksheet, testData) => {
         6: 'TOT',
         7: '%',
         9: 'AIR\nRANK',
-        10: 'State\nRANK',
-        11: 'Camp\nRANK',
-        12: 'Sec\nRANK',
-        13: 'BOT',
-        14: 'BOT\nRANK',
-        15: '%',
-        17: 'Bot_Qs',
-        21: 'ZOO',
-        22: 'ZOO\nRANK',
-        23: '%',
-        25: 'Zoo_Qs',
-        29: 'PHY',
-        30: 'PHY\nRANK',
-        31: '%',
-        33: 'Phy_Qs',
-        37: 'CHE',
-        38: 'CHE\nRANK',
-        39: '%',
-        41: 'Che_Qs'
+        10: 'BOT',
+        11: 'BOT\nRANK',
+        12: '%',
+        14: 'Bot_Qs',
+        18: 'ZOO',
+        19: 'ZOO\nRANK',
+        20: '%',
+        22: 'Zoo_Qs',
+        26: 'PHY',
+        27: 'PHY\nRANK',
+        28: '%',
+        30: 'Phy_Qs',
+        34: 'CHE',
+        35: 'CHE\nRANK',
+        36: '%',
+        38: 'Che_Qs'
     };
 
     const row5Labels = {
         6: 720,
-        13: 180,
-        17: 'W', 18: 'W_Qs', 19: 'U', 20: 'U_Qs',
-        21: 180,
-        25: 'W', 26: 'W_Qs', 27: 'U', 28: 'U_Qs',
-        29: 180,
-        33: 'W', 34: 'W_Qs', 35: 'U', 36: 'U_Qs',
-        37: 180,
-        41: 'W', 42: 'W_Qs', 43: 'U', 44: 'U_Qs'
+        10: 180,
+        14: 'W', 15: 'W_Qs', 16: 'U', 17: 'U_Qs',
+        18: 180,
+        22: 'W', 23: 'W_Qs', 24: 'U', 25: 'U_Qs',
+        26: 180,
+        30: 'W', 31: 'W_Qs', 32: 'U', 33: 'U_Qs',
+        34: 180,
+        38: 'W', 39: 'W_Qs', 40: 'U', 41: 'U_Qs'
     };
 
-    const qsGroupCols = new Set([17, 18, 19, 20, 25, 26, 27, 28, 33, 34, 35, 36, 41, 42, 43, 44]);
+    const qsGroupCols = new Set([14, 15, 16, 17, 22, 23, 24, 25, 30, 31, 32, 33, 38, 39, 40, 41]);
 
-    for (let c = 1; c <= 44; c++) {
+    for (let c = 1; c <= 41; c++) {
         const c4 = worksheet.getCell(4, c);
         const c5 = worksheet.getCell(5, c);
 
@@ -147,7 +144,7 @@ const populateNeetMicroSheet = (worksheet, testData) => {
             c4.border = hdrBorderTopRow;
 
             // Row 5: W/W_Qs -> #0066CC bg; U/U_Qs -> #993300 bg
-            const mod = (c - 17) % 8;
+            const mod = (c - 14) % 8;
             const isW = mod === 0 || mod === 1;
             const isListCol = mod === 1 || mod === 3;
             c5.fill = {
@@ -164,7 +161,7 @@ const populateNeetMicroSheet = (worksheet, testData) => {
             c5.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
             c5.border = {
                 ...hdrBorderBotRow,
-                ...(c === 44 ? { right: { style: 'medium', color: { argb: 'FF333399' } } } : {})
+                ...(c === 41 ? { right: { style: 'medium', color: { argb: 'FF333399' } } } : {})
             };
         } else {
             c4.fill = cyanFill;
@@ -179,10 +176,10 @@ const populateNeetMicroSheet = (worksheet, testData) => {
         }
     }
 
-    // Exact Header Merges from Count Template.xls
-    const verticalMergeCols = [1, 2, 3, 5, 7, 9, 10, 11, 12, 14, 15, 22, 23, 30, 31, 38, 39];
+    // Exact Header Merges from Count Template.xls (without State/Camp/Sec RANK)
+    const verticalMergeCols = [1, 2, 3, 5, 7, 9, 11, 12, 19, 20, 27, 28, 35, 36];
     verticalMergeCols.forEach(c => worksheet.mergeCells(4, c, 5, c));
-    [17, 25, 33, 41].forEach(c => worksheet.mergeCells(4, c, 4, c + 3));
+    [14, 22, 30, 38].forEach(c => worksheet.mergeCells(4, c, 4, c + 3));
 
     // Data rows starting at Row 6
     const orangeThin = { style: 'thin', color: { argb: 'FFFF6600' } };
@@ -205,40 +202,37 @@ const populateNeetMicroSheet = (worksheet, testData) => {
             6: s.tot,
             7: s.totPct,
             9: s.airRank || '',
-            10: s.stateRank,
-            11: s.campRank,
-            12: s.secRank,
-            13: s.bot,
-            14: s.botRank || '',
-            15: s.botPct,
-            17: s.botWCount,
-            18: s.botWQs === '0' ? 0 : s.botWQs,
-            19: s.botUCount,
-            20: s.botUQs === '0' ? 0 : s.botUQs,
-            21: s.zoo,
-            22: s.zooRank || '',
-            23: s.zooPct,
-            25: s.zooWCount,
-            26: s.zooWQs === '0' ? 0 : s.zooWQs,
-            27: s.zooUCount,
-            28: s.zooUQs === '0' ? 0 : s.zooUQs,
-            29: s.phy,
-            30: s.phyRank || '',
-            31: s.phyPct,
-            33: s.phyWCount,
-            34: s.phyWQs === '0' ? 0 : s.phyWQs,
-            35: s.phyUCount,
-            36: s.phyUQs === '0' ? 0 : s.phyUQs,
-            37: s.che,
-            38: s.cheRank || '',
-            39: s.chePct,
-            41: s.cheWCount,
-            42: s.cheWQs === '0' ? 0 : s.cheWQs,
-            43: s.cheUCount,
-            44: s.cheUQs === '0' ? 0 : s.cheUQs
+            10: s.bot,
+            11: s.botRank || '',
+            12: s.botPct,
+            14: s.botWCount,
+            15: s.botWQs === '0' ? 0 : s.botWQs,
+            16: s.botUCount,
+            17: s.botUQs === '0' ? 0 : s.botUQs,
+            18: s.zoo,
+            19: s.zooRank || '',
+            20: s.zooPct,
+            22: s.zooWCount,
+            23: s.zooWQs === '0' ? 0 : s.zooWQs,
+            24: s.zooUCount,
+            25: s.zooUQs === '0' ? 0 : s.zooUQs,
+            26: s.phy,
+            27: s.phyRank || '',
+            28: s.phyPct,
+            30: s.phyWCount,
+            31: s.phyWQs === '0' ? 0 : s.phyWQs,
+            32: s.phyUCount,
+            33: s.phyUQs === '0' ? 0 : s.phyUQs,
+            34: s.che,
+            35: s.cheRank || '',
+            36: s.chePct,
+            38: s.cheWCount,
+            39: s.cheWQs === '0' ? 0 : s.cheWQs,
+            40: s.cheUCount,
+            41: s.cheUQs === '0' ? 0 : s.cheUQs
         };
 
-        for (let c = 1; c <= 44; c++) {
+        for (let c = 1; c <= 41; c++) {
             const cell = row.getCell(c);
             if (rowValues[c] !== undefined) cell.value = rowValues[c];
 
@@ -271,35 +265,22 @@ const populateNeetMicroSheet = (worksheet, testData) => {
             } else if (c === 9) {
                 cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF0000FF' } };
                 cell.alignment = { horizontal: 'center', vertical: 'middle' };
-                cell.border = { top: orangeDash, left: orangeDash, bottom: orangeDash, right: orangeDash };
-            } else if (c === 10) {
-                cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF008000' } };
-                cell.alignment = { horizontal: 'center', vertical: 'middle' };
-                cell.border = { top: orangeDash, left: orangeDash, bottom: orangeDash, right: orangeDash };
-            } else if (c === 11 || c === 12) {
-                cell.font = { name: 'Arial', size: 10, color: { argb: 'FF000000' } };
-                cell.alignment = { horizontal: 'center', vertical: 'middle' };
-                cell.border = {
-                    top: orangeDash,
-                    left: orangeDash,
-                    bottom: orangeDash,
-                    right: c === 12 ? orangeThick : orangeDash
-                };
-            } else if ([13, 21, 29, 37].includes(c)) {
+                cell.border = { top: orangeDash, left: orangeDash, bottom: orangeDash, right: orangeThick };
+            } else if ([10, 18, 26, 34].includes(c)) {
                 cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFCC99' } };
                 cell.font = { name: 'Arial', size: 11, bold: true, color: { argb: 'FF000000' } };
                 cell.alignment = { horizontal: 'center', vertical: 'middle' };
                 cell.border = { top: orangeDash, left: orangeThick, bottom: orangeDash, right: orangeDash };
-            } else if ([14, 22, 30, 38].includes(c)) {
+            } else if ([11, 19, 27, 35].includes(c)) {
                 cell.font = { name: 'Arial', size: 11, color: { argb: 'FF000000' } };
                 cell.alignment = { horizontal: 'center', vertical: 'middle' };
                 cell.border = { top: orangeDash, left: orangeDash, bottom: orangeDash, right: orangeDash };
-            } else if ([15, 23, 31, 39].includes(c)) {
+            } else if ([12, 20, 28, 36].includes(c)) {
                 cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FFFF0000' } };
                 cell.alignment = { horizontal: 'center', vertical: 'middle' };
                 cell.numFmt = '0.00';
                 cell.border = { left: orangeDash, bottom: orangeDash, right: orangeDash };
-            } else if ([16, 24, 32, 40].includes(c)) {
+            } else if ([13, 21, 29, 37].includes(c)) {
                 cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FFFF0000' } };
                 cell.alignment = { horizontal: 'center', vertical: 'middle' };
                 cell.numFmt = '0.00';
@@ -796,6 +777,7 @@ const NeetMicroReport = ({ filters }) => {
                     <div className="report-section" style={{ overflow: 'hidden', background: '#ffffff', padding: '12px', borderRadius: '12px' }}>
                         <div style={{ maxHeight: 'calc(100vh - 330px)', overflow: 'auto', border: '1px solid #e2e8f0' }}>
                             <table
+                                className="neet-micro-table"
                                 style={{
                                     borderCollapse: 'collapse',
                                     width: 'max-content',
@@ -808,7 +790,7 @@ const NeetMicroReport = ({ filters }) => {
                                     {/* Row 1: Sri Chaitanya Educational Institutions */}
                                     <tr>
                                         <th
-                                            colSpan={38}
+                                            colSpan={35}
                                             style={{
                                                 fontFamily: 'Impact, Arial Black, sans-serif',
                                                 fontSize: '22px',
@@ -826,7 +808,7 @@ const NeetMicroReport = ({ filters }) => {
                                     {/* Row 2: INDIA */}
                                     <tr>
                                         <th
-                                            colSpan={38}
+                                            colSpan={35}
                                             style={{
                                                 fontFamily: '"Tw Cen MT", Arial, sans-serif',
                                                 fontSize: '14px',
@@ -844,7 +826,7 @@ const NeetMicroReport = ({ filters }) => {
                                     {/* Row 3: Dynamic Test Heading */}
                                     <tr>
                                         <th
-                                            colSpan={38}
+                                            colSpan={35}
                                             style={{
                                                 fontFamily: '"Franklin Gothic Book", Arial, sans-serif',
                                                 fontSize: '18px',
@@ -867,9 +849,6 @@ const NeetMicroReport = ({ filters }) => {
                                         <th style={{ background: '#CCFFFF', color: '#800080', border: microBlueBorder, padding: '3px 6px' }}>TOT</th>
                                         <th rowSpan={2} style={{ background: '#CCFFFF', color: '#800080', border: microBlueBorder, borderBottom: '2px solid #333399', padding: '4px 6px' }}>%</th>
                                         <th rowSpan={2} style={{ background: '#CCFFFF', color: '#800080', border: microBlueBorder, borderBottom: '2px solid #333399', padding: '4px 6px', whiteSpace: 'pre-line' }}>{'AIR\nRANK'}</th>
-                                        <th rowSpan={2} style={{ background: '#CCFFFF', color: '#800080', border: microBlueBorder, borderBottom: '2px solid #333399', padding: '4px 6px', whiteSpace: 'pre-line' }}>{'State\nRANK'}</th>
-                                        <th rowSpan={2} style={{ background: '#CCFFFF', color: '#800080', border: microBlueBorder, borderBottom: '2px solid #333399', padding: '4px 6px', whiteSpace: 'pre-line' }}>{'Camp\nRANK'}</th>
-                                        <th rowSpan={2} style={{ background: '#CCFFFF', color: '#800080', border: microBlueBorder, borderBottom: '2px solid #333399', padding: '4px 6px', whiteSpace: 'pre-line' }}>{'Sec\nRANK'}</th>
 
                                         {/* BOT */}
                                         <th style={{ background: '#CCFFFF', color: '#800080', border: microBlueBorder, padding: '3px 6px' }}>BOT</th>
@@ -919,10 +898,7 @@ const NeetMicroReport = ({ filters }) => {
                                             <td style={{ border: microCellBorder, textAlign: 'left', padding: '2px 8px', fontSize: '11px', color: '#000000', whiteSpace: 'nowrap' }}>{s.campus}</td>
                                             <td style={{ background: '#E4DFEC', color: '#FF0000', fontWeight: 'bold', fontSize: '13px', textAlign: 'center', border: microCellBorder, padding: '2px 6px' }}>{s.tot}</td>
                                             <td style={{ color: '#0000FF', fontWeight: 'bold', fontSize: '12px', textAlign: 'center', border: microDashBorder, padding: '2px 6px' }}>{s.totPct.toFixed(2)}</td>
-                                            <td style={{ color: '#0000FF', fontWeight: 'bold', fontSize: '12px', textAlign: 'center', border: microDashBorder, padding: '2px 6px' }}>{s.airRank || ''}</td>
-                                            <td style={{ color: '#008000', fontWeight: 'bold', fontSize: '12px', textAlign: 'center', border: microDashBorder, padding: '2px 6px' }}>{s.stateRank}</td>
-                                            <td style={{ color: '#000000', fontSize: '12px', textAlign: 'center', border: microDashBorder, padding: '2px 6px' }}>{s.campRank}</td>
-                                            <td style={{ color: '#000000', fontSize: '12px', textAlign: 'center', border: microDashBorder, borderRight: microThickBorder, padding: '2px 6px' }}>{s.secRank}</td>
+                                            <td style={{ color: '#0000FF', fontWeight: 'bold', fontSize: '12px', textAlign: 'center', border: microDashBorder, borderRight: microThickBorder, padding: '2px 6px' }}>{s.airRank || ''}</td>
 
                                             {/* BOT */}
                                             <td style={{ background: '#FFCC99', color: '#000000', fontWeight: 'bold', fontSize: '13px', textAlign: 'center', border: microDashBorder, borderLeft: microThickBorder, padding: '2px 6px' }}>{s.bot}</td>
@@ -992,6 +968,7 @@ const NeetMicroReport = ({ filters }) => {
                             return (
                                 <div style={{ maxHeight: 'calc(100vh - 330px)', overflow: 'auto', border: '1px solid #e2e8f0' }}>
                                     <table
+                                        className="neet-micro-table"
                                         style={{
                                             borderCollapse: 'collapse',
                                             width: 'max-content',
