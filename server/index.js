@@ -1978,6 +1978,336 @@ app.get('/api/erp/error-count-report', async (req, res) => {
 });
 
 
+// NEET(Micro) Report: Student-level W/U question lists & percentages + Campus-wise Top-10 W/U Summary
+app.get('/api/erp/neet-micro', async (req, res) => {
+    try {
+        const year = req.query.academicYear || '2026';
+        const pool = await connectToDb(year);
+        const { campus, stream, test, testType, topAll, studentSearch, quickSearch } = req.query;
+
+        let clauses = [];
+        const addClause = (field, value) => {
+            const c = buildErpInClause(field, value);
+            if (c) clauses.push(c);
+        };
+
+        const effectiveCampus = (campus && (Array.isArray(campus) ? campus.length > 0 : String(campus).trim() !== ''))
+            ? campus
+            : (req.query._allowedCampuses || []);
+
+        addClause('Branch', effectiveCampus);
+        addClause('Stream', stream);
+        addClause('Test', test);
+        addClause('Test_Type', testType);
+        addClause('Top_ALL', topAll);
+
+        const sSearch = Array.isArray(studentSearch) ? studentSearch : (studentSearch ? [studentSearch] : []);
+        const cleanIds = sSearch
+            .map(id => id ? id.toString().trim().toUpperCase().replace(/'/g, "''") : '')
+            .filter(v => Boolean(v) && v !== '__ALL__' && v !== 'SELECT_ALL');
+
+        if (cleanIds.length > 0) {
+            const idClauses = cleanIds.map(id => `TRIM(STUD_ID) = '${id}'`).join(' OR ');
+            clauses.push(`(${idClauses})`);
+        } else if (quickSearch && quickSearch.trim() !== '') {
+            const safeSearch = quickSearch.trim().replace(/'/g, "''").toUpperCase();
+            clauses.push(`(UPPER(Student_Name) LIKE '%${safeSearch}%' OR UPPER(STUD_ID) LIKE '%${safeSearch}%')`);
+        }
+
+        clauses.push(`(UPPER(TRIM(W_U)) = 'W' OR UPPER(TRIM(W_U)) = 'U')`);
+
+        const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+
+        const query = `
+            SELECT
+                CAST(STUD_ID AS CHAR) AS STUD_ID,
+                MAX(Student_Name) AS Student_Name,
+                MAX(Branch) AS Branch,
+                MAX(Exam_Date) AS Exam_Date,
+                MAX(Test_Type) AS Test_Type,
+                Test,
+                MAX(Stream) AS Stream,
+                MAX(Top_ALL) AS Top_ALL,
+                MAX(Custom_Heading) AS Custom_Heading,
+                MAX(CAST(NULLIF(TRIM(Tot_720), '') AS SIGNED)) AS Tot_720,
+                MAX(CAST(NULLIF(TRIM(AIR), '') AS SIGNED)) AS AIR,
+                MAX(CAST(NULLIF(TRIM(Botany), '') AS SIGNED)) AS Botany,
+                MAX(CAST(NULLIF(TRIM(B_Rank), '') AS SIGNED)) AS B_Rank,
+                MAX(CAST(NULLIF(TRIM(Zoology), '') AS SIGNED)) AS Zoology,
+                MAX(CAST(NULLIF(TRIM(Z_Rank), '') AS SIGNED)) AS Z_Rank,
+                MAX(CAST(NULLIF(TRIM(Physics), '') AS SIGNED)) AS Physics,
+                MAX(CAST(NULLIF(TRIM(P_Rank), '') AS SIGNED)) AS P_Rank,
+                MAX(CAST(NULLIF(TRIM(Chemistry), '') AS SIGNED)) AS Chemistry,
+                MAX(CAST(NULLIF(TRIM(C_Rank), '') AS SIGNED)) AS C_Rank,
+                UPPER(TRIM(Subject)) AS Subject,
+                UPPER(TRIM(W_U)) AS W_U,
+                Q_No
+            FROM ERP_REPORT
+            ${where}
+            GROUP BY Test, STUD_ID, UPPER(TRIM(Subject)), UPPER(TRIM(W_U)), Q_No
+            ORDER BY Test, STUD_ID, CAST(Q_No AS UNSIGNED) ASC
+        `;
+
+        logQuery(query, req.query);
+        const result = await pool.request().query(query);
+        const rows = result.recordset || [];
+
+        const normalizeSubject = (subj, qNoNum) => {
+            const s = String(subj || '').trim().toUpperCase();
+            if (s === 'BOTANY' || s === 'BOT') return 'BOTANY';
+            if (s === 'ZOOLOGY' || s === 'ZOO') return 'ZOOLOGY';
+            if (s === 'PHYSICS' || s === 'PHY') return 'PHYSICS';
+            if (s === 'CHEMISTRY' || s === 'CHE' || s === 'CHEM') return 'CHEMISTRY';
+            if (qNoNum >= 1 && qNoNum <= 45) return 'BOTANY';
+            if (qNoNum >= 46 && qNoNum <= 90) return 'ZOOLOGY';
+            if (qNoNum >= 91 && qNoNum <= 135) return 'PHYSICS';
+            if (qNoNum >= 136 && qNoNum <= 200) return 'CHEMISTRY';
+            return 'BOTANY';
+        };
+
+        // Group by Test
+        const testsMap = new Map();
+
+        rows.forEach(r => {
+            const testName = (r.Test || '').trim();
+            if (!testName) return;
+
+            if (!testsMap.has(testName)) {
+                testsMap.set(testName, {
+                    test: testName,
+                    examDate: r.Exam_Date || '',
+                    stream: r.Stream || '',
+                    testType: r.Test_Type || '',
+                    customHeading: r.Custom_Heading || '',
+                    studentsMap: new Map(),
+                    // For Image-Based Top-10 W&U summary
+                    questionMap: { BOTANY: new Map(), ZOOLOGY: new Map(), PHYSICS: new Map(), CHEMISTRY: new Map() },
+                    campusStudents: new Map()
+                });
+            }
+            const tEntry = testsMap.get(testName);
+            if (!tEntry.examDate && r.Exam_Date) tEntry.examDate = r.Exam_Date;
+            if (!tEntry.stream && r.Stream) tEntry.stream = r.Stream;
+            if (!tEntry.customHeading && r.Custom_Heading) tEntry.customHeading = r.Custom_Heading;
+
+            const studId = String(r.STUD_ID || '').trim();
+            const campusName = String(r.Branch || '').trim() || 'UNKNOWN';
+            if (!tEntry.campusStudents.has(campusName)) tEntry.campusStudents.set(campusName, new Set());
+            tEntry.campusStudents.get(campusName).add(studId);
+
+            if (!tEntry.studentsMap.has(studId)) {
+                tEntry.studentsMap.set(studId, {
+                    idNo: studId,
+                    name: String(r.Student_Name || '').trim(),
+                    sec: 'NA',
+                    mode: 'OFFLINE',
+                    campus: campusName,
+                    topAll: r.Top_ALL || '',
+                    tot: Number(r.Tot_720) || 0,
+                    air: Number(r.AIR) || 0,
+                    bot: Number(r.Botany) || 0,
+                    botRank: Number(r.B_Rank) || 0,
+                    zoo: Number(r.Zoology) || 0,
+                    zooRank: Number(r.Z_Rank) || 0,
+                    phy: Number(r.Physics) || 0,
+                    phyRank: Number(r.P_Rank) || 0,
+                    che: Number(r.Chemistry) || 0,
+                    cheRank: Number(r.C_Rank) || 0,
+                    botW: new Set(), botU: new Set(),
+                    zooW: new Set(), zooU: new Set(),
+                    phyW: new Set(), phyU: new Set(),
+                    cheW: new Set(), cheU: new Set()
+                });
+            }
+
+            const sObj = tEntry.studentsMap.get(studId);
+            // Keep highest numeric metadata if rows vary
+            if ((Number(r.Tot_720) || 0) > sObj.tot) sObj.tot = Number(r.Tot_720) || 0;
+            if (!sObj.air && r.AIR) sObj.air = Number(r.AIR) || 0;
+
+            const qNum = parseInt(String(r.Q_No || '').replace(/[^0-9]/g, ''), 10);
+            if (!Number.isFinite(qNum) || qNum <= 0) return;
+
+            const subj = normalizeSubject(r.Subject, qNum);
+            const wu = String(r.W_U || '').trim().toUpperCase();
+
+            if (subj === 'BOTANY') (wu === 'W' ? sObj.botW : sObj.botU).add(qNum);
+            else if (subj === 'ZOOLOGY') (wu === 'W' ? sObj.zooW : sObj.zooU).add(qNum);
+            else if (subj === 'PHYSICS') (wu === 'W' ? sObj.phyW : sObj.phyU).add(qNum);
+            else if (subj === 'CHEMISTRY') (wu === 'W' ? sObj.cheW : sObj.cheU).add(qNum);
+
+            // Track question W+U counts by campus for Image-Based summary
+            const qSubjMap = tEntry.questionMap[subj];
+            if (!qSubjMap.has(qNum)) {
+                qSubjMap.set(qNum, { qNo: qNum, totalSet: new Set(), byCampus: new Map() });
+            }
+            const qInfo = qSubjMap.get(qNum);
+            qInfo.totalSet.add(studId);
+            if (!qInfo.byCampus.has(campusName)) qInfo.byCampus.set(campusName, new Set());
+            qInfo.byCampus.get(campusName).add(studId);
+        });
+
+        const formatQSet = (set) => {
+            const arr = Array.from(set).sort((a, b) => a - b);
+            return {
+                count: arr.length,
+                list: arr.length > 0 ? arr.map(q => `Q${q}`).join(',') : '0'
+            };
+        };
+
+        const testsPayload = [];
+        for (const tEntry of testsMap.values()) {
+            const students = Array.from(tEntry.studentsMap.values());
+
+            // Sort by Tot_720 DESC, AIR ASC, Name ASC
+            students.sort((a, b) => {
+                if (b.tot !== a.tot) return b.tot - a.tot;
+                const aAir = a.air || 999999;
+                const bAir = b.air || 999999;
+                if (aAir !== bAir) return aAir - bAir;
+                return a.name.localeCompare(b.name);
+            });
+
+            // Compute State Rank (across all returned students in this test) & Camp Rank (per campus)
+            let lastTot = null;
+            let stateRank = 0;
+            const campusTracker = new Map();
+
+            const formattedStudents = students.map((s, idx) => {
+                if (lastTot === null || s.tot !== lastTot) {
+                    stateRank = idx + 1;
+                    lastTot = s.tot;
+                }
+
+                if (!campusTracker.has(s.campus)) {
+                    campusTracker.set(s.campus, { count: 0, lastTot: null, rank: 0 });
+                }
+                const cTr = campusTracker.get(s.campus);
+                cTr.count += 1;
+                if (cTr.lastTot === null || s.tot !== cTr.lastTot) {
+                    cTr.rank = cTr.count;
+                    cTr.lastTot = s.tot;
+                }
+
+                const botW = formatQSet(s.botW);
+                const botU = formatQSet(s.botU);
+                const zooW = formatQSet(s.zooW);
+                const zooU = formatQSet(s.zooU);
+                const phyW = formatQSet(s.phyW);
+                const phyU = formatQSet(s.phyU);
+                const cheW = formatQSet(s.cheW);
+                const cheU = formatQSet(s.cheU);
+
+                return {
+                    idNo: s.idNo,
+                    name: s.name,
+                    sec: s.sec,
+                    mode: s.mode,
+                    campus: s.campus,
+                    tot: s.tot,
+                    totPct: (s.tot / 720) * 100,
+                    airRank: s.air,
+                    stateRank,
+                    campRank: cTr.rank,
+                    secRank: cTr.rank,
+                    bot: s.bot,
+                    botRank: s.botRank,
+                    botPct: (s.bot / 180) * 100,
+                    botWCount: botW.count,
+                    botWQs: botW.list,
+                    botUCount: botU.count,
+                    botUQs: botU.list,
+                    zoo: s.zoo,
+                    zooRank: s.zooRank,
+                    zooPct: (s.zoo / 180) * 100,
+                    zooWCount: zooW.count,
+                    zooWQs: zooW.list,
+                    zooUCount: zooU.count,
+                    zooUQs: zooU.list,
+                    phy: s.phy,
+                    phyRank: s.phyRank,
+                    phyPct: (s.phy / 180) * 100,
+                    phyWCount: phyW.count,
+                    phyWQs: phyW.list,
+                    phyUCount: phyU.count,
+                    phyUQs: phyU.list,
+                    che: s.che,
+                    cheRank: s.cheRank,
+                    chePct: (s.che / 180) * 100,
+                    cheWCount: cheW.count,
+                    cheWQs: cheW.list,
+                    cheUCount: cheU.count,
+                    cheUQs: cheU.list
+                };
+            });
+
+            // Build Top-10 W+U questions per subject for Image-Based summary
+            const subjects = ['BOTANY', 'ZOOLOGY', 'PHYSICS', 'CHEMISTRY'];
+            const topQuestions = {};
+            subjects.forEach(subj => {
+                const qList = Array.from(tEntry.questionMap[subj].values())
+                    .map(q => ({
+                        qNo: q.qNo,
+                        label: `Q${q.qNo}`,
+                        totalCount: q.totalSet.size,
+                        byCampus: q.byCampus
+                    }))
+                    .sort((a, b) => (b.totalCount !== a.totalCount ? b.totalCount - a.totalCount : a.qNo - b.qNo))
+                    .slice(0, 10);
+                topQuestions[subj] = qList;
+            });
+
+            const campuses = Array.from(tEntry.campusStudents.entries())
+                .map(([campusName, studSet]) => {
+                    const rowCounts = {};
+                    subjects.forEach(subj => {
+                        topQuestions[subj].forEach(q => {
+                            const cSet = q.byCampus.get(campusName);
+                            rowCounts[q.label] = cSet ? cSet.size : 0;
+                        });
+                    });
+                    return {
+                        campus: campusName,
+                        studentCount: studSet.size,
+                        counts: rowCounts
+                    };
+                })
+                .sort((a, b) => (b.studentCount !== a.studentCount ? b.studentCount - a.studentCount : a.campus.localeCompare(b.campus)));
+
+            const cleanDate = tEntry.examDate ? `${tEntry.examDate}_` : '';
+            const cleanStream = tEntry.stream ? `${tEntry.stream}_` : '';
+            const microHeading = `${cleanDate}${cleanStream}${tEntry.test}_All India_Marks_Analysis`;
+            const imageHeading = `${cleanStream}${tEntry.test}`;
+
+            testsPayload.push({
+                test: tEntry.test,
+                examDate: tEntry.examDate,
+                stream: tEntry.stream,
+                microHeading,
+                imageHeading,
+                totalStudents: students.length,
+                students: formattedStudents,
+                imageSummary: {
+                    totalStudents: students.length,
+                    subjects: {
+                        BOTANY: topQuestions.BOTANY.map(q => ({ label: q.label, totalCount: q.totalCount })),
+                        ZOOLOGY: topQuestions.ZOOLOGY.map(q => ({ label: q.label, totalCount: q.totalCount })),
+                        PHYSICS: topQuestions.PHYSICS.map(q => ({ label: q.label, totalCount: q.totalCount })),
+                        CHEMISTRY: topQuestions.CHEMISTRY.map(q => ({ label: q.label, totalCount: q.totalCount }))
+                    },
+                    campuses
+                }
+            });
+        }
+
+        res.json({ tests: testsPayload });
+    } catch (err) {
+        console.error("[ERP NEET Micro] ERROR:", err);
+        res.status(500).send(err.message);
+    }
+});
+
+
 app.get('/api/erp/participants', async (req, res) => {
     try {
         const year = req.query.academicYear || '2026';

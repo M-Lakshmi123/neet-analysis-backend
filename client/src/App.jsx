@@ -19,6 +19,7 @@ import AverageCountReport from './components/AverageCountReport';
 import ErrorReport from './components/ErrorReport';
 import ErrorTop100 from './components/ErrorTop100';
 import ErrorCountReport from './components/ErrorCountReport';
+import NeetMicroReport from './components/NeetMicroReport';
 import InternalErrorAnalysis from './components/InternalErrorAnalysis';
 import TargetVsAchieved from './components/TargetVsAchieved';
 import StudentPerformance from './components/StudentPerformance';
@@ -321,6 +322,7 @@ const Dashboard = () => {
                 'errors': 'Error Report',
                 'error_top': 'Error Top 100%',
                 'error_count': 'Error Count Report',
+                'neet_micro': 'NEET(Micro)',
                 'internal_error_analysis': 'Internal Error Analysis',
                 'student_performance': 'Student Performance',
                 'target_vs_achieved': 'Target Vs Achieved',
@@ -397,6 +399,12 @@ const Dashboard = () => {
                         <ErrorCountReport filters={globalFilters} />
                     </div>
                 );
+            case 'neet_micro':
+                return (
+                    <div className="report-sections">
+                        <NeetMicroReport filters={globalFilters} />
+                    </div>
+                );
             case 'internal_error_analysis':
                 return (
                     <div className="report-sections">
@@ -439,7 +447,7 @@ const Dashboard = () => {
         }
     };
 
-    const showFilterBar = ['principal_dashboard', 'analysis', 'toppers_performance', 'topper_marks_loss', 'test_improvements', 'averages', 'average_count', 'progress', 'errors', 'error_top', 'error_count', 'target_vs_achieved', 'student_performance'].includes(activePage);
+    const showFilterBar = ['principal_dashboard', 'analysis', 'toppers_performance', 'topper_marks_loss', 'test_improvements', 'averages', 'average_count', 'progress', 'errors', 'error_top', 'error_count', 'neet_micro', 'target_vs_achieved', 'student_performance'].includes(activePage);
 
     return (
         <div className={`dashboard-root ${is3DEnabled ? 'spatial-3d-active' : ''}`}>
@@ -460,7 +468,8 @@ const Dashboard = () => {
                                                 activePage === 'errors' ? 'Error Report' :
                                                 activePage === 'error_top' ? 'Error Top 100%' :
                                                     activePage === 'error_count' ? 'Error Count Report' :
-                                                        activePage === 'internal_error_analysis' ? 'Internal Error Analysis' :
+                                                        activePage === 'neet_micro' ? 'NEET(Micro)' :
+                                                            activePage === 'internal_error_analysis' ? 'Internal Error Analysis' :
                                                             activePage === 'target_vs_achieved' ? 'Target Vs Achieved' :
                                                             activePage === 'student_performance' ? 'Student Performance' :
                                                                 activePage === 'approvals' ? 'User Approvals' :
@@ -482,7 +491,7 @@ const Dashboard = () => {
                             }}
                             restrictedCampus={isRestricted ? userAllowedCampuses : null}
                             apiEndpoints={
-                                ['errors', 'error_top', 'error_count'].includes(activePage)
+                                ['errors', 'error_top', 'error_count', 'neet_micro'].includes(activePage)
                                     ? { filters: '/api/erp/filters', students: '/api/erp/students' }
                                     : { filters: '/api/filters', students: '/api/studentsByCampus' }
                             }
