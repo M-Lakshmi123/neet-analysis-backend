@@ -1985,10 +1985,10 @@ app.get('/api/erp/neet-micro', async (req, res) => {
         const pool = await connectToDb(year);
         const { campus, stream, test, testType, topAll, studentSearch, quickSearch } = req.query;
 
-        let clauses = [];
+        let baseClauses = [];
         const addClause = (field, value) => {
             const c = buildErpInClause(field, value);
-            if (c) clauses.push(c);
+            if (c) baseClauses.push(c);
         };
 
         const effectiveCampus = (campus && (Array.isArray(campus) ? campus.length > 0 : String(campus).trim() !== ''))
@@ -2008,15 +2008,57 @@ app.get('/api/erp/neet-micro', async (req, res) => {
 
         if (cleanIds.length > 0) {
             const idClauses = cleanIds.map(id => `TRIM(STUD_ID) = '${id}'`).join(' OR ');
-            clauses.push(`(${idClauses})`);
+            baseClauses.push(`(${idClauses})`);
         } else if (quickSearch && quickSearch.trim() !== '') {
             const safeSearch = quickSearch.trim().replace(/'/g, "''").toUpperCase();
-            clauses.push(`(UPPER(Student_Name) LIKE '%${safeSearch}%' OR UPPER(STUD_ID) LIKE '%${safeSearch}%')`);
+            baseClauses.push(`(UPPER(Student_Name) LIKE '%${safeSearch}%' OR UPPER(STUD_ID) LIKE '%${safeSearch}%')`);
         }
 
-        clauses.push(`(UPPER(TRIM(W_U)) = 'W' OR UPPER(TRIM(W_U)) = 'U')`);
+        // 1. Fetch ALL students' marks & W/U counts from ERP_ERROR_COUNTS (includes ALL + TOP categories)
+        let countRows = [];
+        try {
+            const countsClauses = [
+                ...baseClauses,
+                `Student_Name IS NOT NULL`,
+                `TRIM(Student_Name) != ''`,
+                `Branch IS NOT NULL`,
+                `TRIM(Branch) != ''`
+            ];
+            const countsWhere = `WHERE ${countsClauses.join(' AND ')}`;
+            const countsQuery = `
+                SELECT
+                    CAST(STUD_ID AS CHAR) AS STUD_ID,
+                    Student_Name,
+                    Branch,
+                    Exam_Date,
+                    Test_Type,
+                    Test,
+                    Stream,
+                    Top_ALL,
+                    Custom_Heading,
+                    Tot_720,
+                    AIR,
+                    Botany, B_Rank, Bot_W, Bot_U,
+                    Zoology, Z_Rank, Zoo_W, Zoo_U,
+                    Physics, P_Rank, Phy_W, Phy_U,
+                    Chemistry, C_Rank, Che_W, Che_U
+                FROM ERP_ERROR_COUNTS
+                ${countsWhere}
+                ORDER BY Test, Tot_720 DESC, Student_Name ASC
+            `;
+            logQuery(countsQuery, req.query);
+            const countsRes = await pool.request().query(countsQuery);
+            countRows = countsRes.recordset || [];
+        } catch (e) {
+            // ERP_ERROR_COUNTS might not exist on legacy DBs; gracefully continue with ERP_REPORT
+        }
 
-        const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+        // 2. Fetch question-level W and U records from ERP_REPORT
+        const erpClauses = [
+            ...baseClauses,
+            `(UPPER(TRIM(W_U)) = 'W' OR UPPER(TRIM(W_U)) = 'U')`
+        ];
+        const erpWhere = `WHERE ${erpClauses.join(' AND ')}`;
 
         const query = `
             SELECT
@@ -2043,7 +2085,7 @@ app.get('/api/erp/neet-micro', async (req, res) => {
                 UPPER(TRIM(W_U)) AS W_U,
                 Q_No
             FROM ERP_REPORT
-            ${where}
+            ${erpWhere}
             GROUP BY Test, STUD_ID, UPPER(TRIM(Subject)), UPPER(TRIM(W_U)), Q_No
             ORDER BY Test, STUD_ID, CAST(Q_No AS UNSIGNED) ASC
         `;
@@ -2067,29 +2109,77 @@ app.get('/api/erp/neet-micro', async (req, res) => {
 
         // Group by Test
         const testsMap = new Map();
-
-        rows.forEach(r => {
-            const testName = (r.Test || '').trim();
-            if (!testName) return;
-
+        const ensureTestEntry = (testName, meta = {}) => {
             if (!testsMap.has(testName)) {
                 testsMap.set(testName, {
                     test: testName,
-                    examDate: r.Exam_Date || '',
-                    stream: r.Stream || '',
-                    testType: r.Test_Type || '',
-                    customHeading: r.Custom_Heading || '',
+                    examDate: meta.Exam_Date || '',
+                    stream: meta.Stream || '',
+                    testType: meta.Test_Type || '',
+                    customHeading: meta.Custom_Heading || '',
                     studentsMap: new Map(),
-                    // For Image-Based Top-10 W&U summary
+                    // For Image-Based Top-10 W&U summary (uses question-level ERP_REPORT students)
                     questionMap: { BOTANY: new Map(), ZOOLOGY: new Map(), PHYSICS: new Map(), CHEMISTRY: new Map() },
                     campusStudents: new Map()
                 });
             }
             const tEntry = testsMap.get(testName);
-            if (!tEntry.examDate && r.Exam_Date) tEntry.examDate = r.Exam_Date;
-            if (!tEntry.stream && r.Stream) tEntry.stream = r.Stream;
-            if (!tEntry.customHeading && r.Custom_Heading) tEntry.customHeading = r.Custom_Heading;
+            if (!tEntry.examDate && meta.Exam_Date) tEntry.examDate = meta.Exam_Date;
+            if (!tEntry.stream && meta.Stream) tEntry.stream = meta.Stream;
+            if (!tEntry.testType && meta.Test_Type) tEntry.testType = meta.Test_Type;
+            if (!tEntry.customHeading && meta.Custom_Heading) tEntry.customHeading = meta.Custom_Heading;
+            return tEntry;
+        };
 
+        // Populate all students from ERP_ERROR_COUNTS first
+        countRows.forEach(r => {
+            const testName = (r.Test || '').trim();
+            if (!testName) return;
+            const tEntry = ensureTestEntry(testName, r);
+            const studId = String(r.STUD_ID || '').trim();
+            if (!studId) return;
+            const campusName = String(r.Branch || '').trim() || 'UNKNOWN';
+
+            if (!tEntry.studentsMap.has(studId)) {
+                tEntry.studentsMap.set(studId, {
+                    idNo: studId,
+                    name: String(r.Student_Name || '').trim(),
+                    sec: 'NA',
+                    mode: 'OFFLINE',
+                    campus: campusName,
+                    topAll: r.Top_ALL || '',
+                    tot: Number(r.Tot_720) || 0,
+                    air: Number(r.AIR) || 0,
+                    bot: Number(r.Botany) || 0,
+                    botRank: Number(r.B_Rank) || 0,
+                    zoo: Number(r.Zoology) || 0,
+                    zooRank: Number(r.Z_Rank) || 0,
+                    phy: Number(r.Physics) || 0,
+                    phyRank: Number(r.P_Rank) || 0,
+                    che: Number(r.Chemistry) || 0,
+                    cheRank: Number(r.C_Rank) || 0,
+                    dbBotW: Number(r.Bot_W) || 0,
+                    dbBotU: Number(r.Bot_U) || 0,
+                    dbZooW: Number(r.Zoo_W) || 0,
+                    dbZooU: Number(r.Zoo_U) || 0,
+                    dbPhyW: Number(r.Phy_W) || 0,
+                    dbPhyU: Number(r.Phy_U) || 0,
+                    dbCheW: Number(r.Che_W) || 0,
+                    dbCheU: Number(r.Che_U) || 0,
+                    botW: new Set(), botU: new Set(),
+                    zooW: new Set(), zooU: new Set(),
+                    phyW: new Set(), phyU: new Set(),
+                    cheW: new Set(), cheU: new Set()
+                });
+            }
+        });
+
+        // Merge question-level W/U records from ERP_REPORT
+        rows.forEach(r => {
+            const testName = (r.Test || '').trim();
+            if (!testName) return;
+
+            const tEntry = ensureTestEntry(testName, r);
             const studId = String(r.STUD_ID || '').trim();
             const campusName = String(r.Branch || '').trim() || 'UNKNOWN';
             if (!tEntry.campusStudents.has(campusName)) tEntry.campusStudents.set(campusName, new Set());
@@ -2113,6 +2203,10 @@ app.get('/api/erp/neet-micro', async (req, res) => {
                     phyRank: Number(r.P_Rank) || 0,
                     che: Number(r.Chemistry) || 0,
                     cheRank: Number(r.C_Rank) || 0,
+                    dbBotW: 0, dbBotU: 0,
+                    dbZooW: 0, dbZooU: 0,
+                    dbPhyW: 0, dbPhyU: 0,
+                    dbCheW: 0, dbCheU: 0,
                     botW: new Set(), botU: new Set(),
                     zooW: new Set(), zooU: new Set(),
                     phyW: new Set(), phyU: new Set(),
@@ -2121,7 +2215,6 @@ app.get('/api/erp/neet-micro', async (req, res) => {
             }
 
             const sObj = tEntry.studentsMap.get(studId);
-            // Keep highest numeric metadata if rows vary
             if ((Number(r.Tot_720) || 0) > sObj.tot) sObj.tot = Number(r.Tot_720) || 0;
             if (!sObj.air && r.AIR) sObj.air = Number(r.AIR) || 0;
 
@@ -2147,11 +2240,18 @@ app.get('/api/erp/neet-micro', async (req, res) => {
             qInfo.byCampus.get(campusName).add(studId);
         });
 
-        const formatQSet = (set) => {
+        const formatQSet = (set, fallbackCount = 0) => {
             const arr = Array.from(set).sort((a, b) => a - b);
+            if (arr.length > 0) {
+                return {
+                    count: arr.length,
+                    list: arr.map(q => `Q${q}`).join(',')
+                };
+            }
+            const cnt = Number(fallbackCount) || 0;
             return {
-                count: arr.length,
-                list: arr.length > 0 ? arr.map(q => `Q${q}`).join(',') : '0'
+                count: cnt,
+                list: cnt > 0 ? '-' : '0'
             };
         };
 
@@ -2189,14 +2289,14 @@ app.get('/api/erp/neet-micro', async (req, res) => {
                     cTr.lastTot = s.tot;
                 }
 
-                const botW = formatQSet(s.botW);
-                const botU = formatQSet(s.botU);
-                const zooW = formatQSet(s.zooW);
-                const zooU = formatQSet(s.zooU);
-                const phyW = formatQSet(s.phyW);
-                const phyU = formatQSet(s.phyU);
-                const cheW = formatQSet(s.cheW);
-                const cheU = formatQSet(s.cheU);
+                const botW = formatQSet(s.botW, s.dbBotW);
+                const botU = formatQSet(s.botU, s.dbBotU);
+                const zooW = formatQSet(s.zooW, s.dbZooW);
+                const zooU = formatQSet(s.zooU, s.dbZooU);
+                const phyW = formatQSet(s.phyW, s.dbPhyW);
+                const phyU = formatQSet(s.phyU, s.dbPhyU);
+                const cheW = formatQSet(s.cheW, s.dbCheW);
+                const cheU = formatQSet(s.cheU, s.dbCheU);
 
                 return {
                     idNo: s.idNo,

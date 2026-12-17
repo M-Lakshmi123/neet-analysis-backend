@@ -6,7 +6,7 @@ import { saveAs } from 'file-saver';
 import Modal from './Modal';
 import { logActivity } from '../utils/activityLogger';
 import { useAuth } from './auth/AuthProvider';
-import { FileSpreadsheet, Image as ImageIcon, Download, RefreshCw } from 'lucide-react';
+import { FileSpreadsheet, ClipboardList, Download, RefreshCw } from 'lucide-react';
 
 // Helper to sanitize filenames while keeping readable characters
 const sanitizeFileName = (name, fallback = 'Report') => {
@@ -658,8 +658,8 @@ const NeetMicroReport = ({ filters }) => {
                                 transition: 'all 0.15s ease'
                             }}
                         >
-                            <ImageIcon size={15} />
-                            Image Based (W &amp; U Summary)
+                            <ClipboardList size={15} />
+                            W &amp; U Summary
                         </button>
                     </div>
                 </div>
