@@ -17,6 +17,7 @@ const Sidebar = ({ activePage, setActivePage, is3DEnabled = true }) => {
     // Base items everyone sees
     const baseItems = [
         { id: 'analysis', label: 'Analysis Report', icon: <BarChart3 size={18} /> },
+        { id: 'neet_micro', label: 'NEET(Micro)', icon: <FileSpreadsheet size={18} /> },
         { id: 'toppers_performance', label: 'Toppers Performance Report', icon: <BarChart3 size={18} /> },
         { id: 'topper_marks_loss', label: 'Topper Marks Loss', icon: <FileText size={18} /> },
         { id: 'test_improvements', label: 'Test Wise Improvements', icon: <Activity size={18} /> },
@@ -27,7 +28,6 @@ const Sidebar = ({ activePage, setActivePage, is3DEnabled = true }) => {
         { id: 'target_vs_achieved', label: 'Target Vs Achieved', icon: <ClipboardList size={18} /> },
         { id: 'average_count', label: 'Average Count Report', icon: <ClipboardList size={18} /> },
         { id: 'error_count', label: 'Error Count Report', icon: <ClipboardList size={18} /> },
-        { id: 'neet_micro', label: 'NEET(Micro)', icon: <FileSpreadsheet size={18} /> },
         { id: 'internal_error_analysis', label: 'Internal Error Analysis', icon: <FileSpreadsheet size={18} /> },
         { id: 'student_performance', label: 'Student Performance', icon: <Activity size={18} /> }
     ];

@@ -2276,13 +2276,20 @@ app.get('/api/erp/neet-micro', async (req, res) => {
 
             const cleanDate = tEntry.examDate ? `${tEntry.examDate}_` : '';
             const cleanStream = tEntry.stream ? `${tEntry.stream}_` : '';
-            const microHeading = `${cleanDate}${cleanStream}${tEntry.test}_All India_Marks_Analysis`;
-            const imageHeading = `${cleanStream}${tEntry.test}`;
+            const rawCustom = String(tEntry.customHeading || '').trim();
+            const customBase = rawCustom
+                .replace(/[_ ]*(ERROR ANALYSIS|ALL INDIA[_ ]*MARKS[_ ]*ANALYSIS)\s*$/i, '')
+                .trim();
+            const baseTitle = customBase || `${cleanDate}${cleanStream}${tEntry.test}`;
+            const microHeading = `${baseTitle}_All India_Marks_Analysis`;
+            const imageHeading = customBase || `${cleanStream}${tEntry.test}`;
 
             testsPayload.push({
                 test: tEntry.test,
                 examDate: tEntry.examDate,
                 stream: tEntry.stream,
+                customHeading: rawCustom,
+                customBase: baseTitle,
                 microHeading,
                 imageHeading,
                 totalStudents: students.length,

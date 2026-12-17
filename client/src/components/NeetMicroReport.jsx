@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { buildQueryParams, formatDate, API_URL } from '../utils/apiHelper';
+import { buildQueryParams, API_URL } from '../utils/apiHelper';
 import LoadingTimer from './LoadingTimer';
 import ExcelJS from 'exceljs';
 import { saveAs } from 'file-saver';
@@ -7,6 +7,12 @@ import Modal from './Modal';
 import { logActivity } from '../utils/activityLogger';
 import { useAuth } from './auth/AuthProvider';
 import { FileSpreadsheet, Image as ImageIcon, Download, RefreshCw } from 'lucide-react';
+
+// Helper to sanitize filenames while keeping readable characters
+const sanitizeFileName = (name, fallback = 'Report') => {
+    const cleaned = String(name || fallback).replace(/[<>:"/\\|?*]+/g, '_').trim();
+    return cleaned || fallback;
+};
 
 // Helper to sanitize Excel worksheet names (max 31 chars, no []:*?/\ )
 const sanitizeSheetName = (name, fallback = 'Sheet') => {
@@ -253,7 +259,7 @@ const populateNeetMicroSheet = (worksheet, testData) => {
                 cell.alignment = { horizontal: 'left', vertical: 'middle' };
                 cell.border = { bottom: orangeThin, right: orangeThin };
             } else if (c === 6) {
-                cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFCC99FF' } };
+                cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE4DFEC' } };
                 cell.font = { name: 'Arial', size: 11, bold: true, color: { argb: 'FFFF0000' } };
                 cell.alignment = { horizontal: 'center', vertical: 'middle' };
                 cell.border = { left: orangeThin, bottom: orangeThin, right: orangeThin };
@@ -551,8 +557,12 @@ const NeetMicroReport = ({ filters }) => {
         });
 
         const buffer = await workbook.xlsx.writeBuffer();
-        const testLabel = testsData.length === 1 ? testsData[0].test : 'All_Selected_Tests';
-        const fileName = `NEET_Micro_${testLabel}_${formatDate(new Date(), 'dd-mmm-yy')}.xlsx`;
+        const primary = testsData[0];
+        const baseHeading = primary.customBase || primary.customHeading || `${primary.examDate ? primary.examDate + '_' : ''}${primary.stream ? primary.stream + '_' : ''}${primary.test}`;
+        const filePrefix = testsData.length === 1
+            ? sanitizeFileName(baseHeading)
+            : sanitizeFileName(`${baseHeading}_plus_${testsData.length - 1}_tests`);
+        const fileName = `${filePrefix}_NEET(Micro).xlsx`;
         saveAs(new Blob([buffer]), fileName);
         logActivity(userData, 'Exported NEET(Micro) Excel', { file: fileName });
     };
@@ -575,8 +585,12 @@ const NeetMicroReport = ({ filters }) => {
         });
 
         const buffer = await workbook.xlsx.writeBuffer();
-        const testLabel = testsData.length === 1 ? testsData[0].test : 'All_Selected_Tests';
-        const fileName = `NEET_Micro_Summary_${testLabel}_${formatDate(new Date(), 'dd-mmm-yy')}.xlsx`;
+        const primary = testsData[0];
+        const baseHeading = primary.customBase || primary.customHeading || `${primary.examDate ? primary.examDate + '_' : ''}${primary.stream ? primary.stream + '_' : ''}${primary.test}`;
+        const filePrefix = testsData.length === 1
+            ? sanitizeFileName(baseHeading)
+            : sanitizeFileName(`${baseHeading}_plus_${testsData.length - 1}_tests`);
+        const fileName = `${filePrefix}_W&U_Summary_NEET(Micro).xlsx`;
         saveAs(new Blob([buffer]), fileName);
         logActivity(userData, 'Exported NEET(Micro) Summary Excel', { file: fileName });
     };
@@ -835,7 +849,7 @@ const NeetMicroReport = ({ filters }) => {
                                             <td style={{ border: microCellBorder, textAlign: 'left', padding: '2px 8px', fontSize: '11px', color: '#000000', whiteSpace: 'nowrap' }}>{s.name}</td>
                                             <td style={{ border: microCellBorder, textAlign: 'left', padding: '2px 6px', fontSize: '10px', color: '#000000' }}>{s.sec}</td>
                                             <td style={{ border: microCellBorder, textAlign: 'left', padding: '2px 8px', fontSize: '11px', color: '#000000', whiteSpace: 'nowrap' }}>{s.campus}</td>
-                                            <td style={{ background: '#CC99FF', color: '#FF0000', fontWeight: 'bold', fontSize: '13px', textAlign: 'center', border: microCellBorder, padding: '2px 6px' }}>{s.tot}</td>
+                                            <td style={{ background: '#E4DFEC', color: '#FF0000', fontWeight: 'bold', fontSize: '13px', textAlign: 'center', border: microCellBorder, padding: '2px 6px' }}>{s.tot}</td>
                                             <td style={{ color: '#0000FF', fontWeight: 'bold', fontSize: '12px', textAlign: 'center', border: microDashBorder, padding: '2px 6px' }}>{s.totPct.toFixed(2)}</td>
                                             <td style={{ color: '#0000FF', fontWeight: 'bold', fontSize: '12px', textAlign: 'center', border: microDashBorder, padding: '2px 6px' }}>{s.airRank || ''}</td>
                                             <td style={{ color: '#008000', fontWeight: 'bold', fontSize: '12px', textAlign: 'center', border: microDashBorder, padding: '2px 6px' }}>{s.stateRank}</td>
