@@ -1804,7 +1804,10 @@ app.get('/api/erp/error-count-report', async (req, res) => {
     try {
         const year = req.query.academicYear || '2026';
         const pool = await connectToDb(year);
-        const { campus, stream, test, testType, topAll, studentSearch, quickSearch } = req.query;
+        const { campus, stream, test, testType, topAll, studentSearch, quickSearch, minTot: minTotRaw } = req.query;
+        const minTot = (minTotRaw !== undefined && minTotRaw !== null && String(minTotRaw).trim() !== '' && !isNaN(Number(minTotRaw)))
+            ? Number(minTotRaw)
+            : null;
 
         let clauses = [];
         const addClause = (field, value) => {
@@ -1983,7 +1986,10 @@ app.get('/api/erp/neet-micro', async (req, res) => {
     try {
         const year = req.query.academicYear || '2026';
         const pool = await connectToDb(year);
-        const { campus, stream, test, testType, topAll, studentSearch, quickSearch } = req.query;
+        const { campus, stream, test, testType, topAll, studentSearch, quickSearch, minTot: minTotRaw } = req.query;
+        const minTot = (minTotRaw !== undefined && minTotRaw !== null && String(minTotRaw).trim() !== '' && !isNaN(Number(minTotRaw)))
+            ? Number(minTotRaw)
+            : null;
 
         let baseClauses = [];
         const addClause = (field, value) => {
@@ -2257,7 +2263,11 @@ app.get('/api/erp/neet-micro', async (req, res) => {
 
         const testsPayload = [];
         for (const tEntry of testsMap.values()) {
-            const students = Array.from(tEntry.studentsMap.values());
+            let students = Array.from(tEntry.studentsMap.values());
+            if (minTot !== null) {
+                students = students.filter(s => s.tot >= minTot);
+            }
+            const allowedIds = new Set(students.map(s => s.idNo));
 
             // Sort by Tot_720 DESC, AIR ASC, Name ASC
             students.sort((a, b) => {
@@ -2341,7 +2351,16 @@ app.get('/api/erp/neet-micro', async (req, res) => {
                 };
             });
 
-            // Build Top-10 W+U questions per subject for Image-Based summary
+            // Build Top-10 W+U questions per subject for W & U Summary (respecting minTot threshold)
+            const countMatching = (set) => {
+                if (minTot === null) return set.size;
+                let cnt = 0;
+                for (const id of set) {
+                    if (allowedIds.has(id)) cnt++;
+                }
+                return cnt;
+            };
+
             const subjects = ['BOTANY', 'ZOOLOGY', 'PHYSICS', 'CHEMISTRY'];
             const topQuestions = {};
             subjects.forEach(subj => {
@@ -2349,9 +2368,10 @@ app.get('/api/erp/neet-micro', async (req, res) => {
                     .map(q => ({
                         qNo: q.qNo,
                         label: `Q${q.qNo}`,
-                        totalCount: q.totalSet.size,
+                        totalCount: countMatching(q.totalSet),
                         byCampus: q.byCampus
                     }))
+                    .filter(q => q.totalCount > 0)
                     .sort((a, b) => (b.totalCount !== a.totalCount ? b.totalCount - a.totalCount : a.qNo - b.qNo))
                     .slice(0, 10);
                 topQuestions[subj] = qList;
@@ -2359,20 +2379,25 @@ app.get('/api/erp/neet-micro', async (req, res) => {
 
             const campuses = Array.from(tEntry.campusStudents.entries())
                 .map(([campusName, studSet]) => {
+                    const studCnt = countMatching(studSet);
+                    if (studCnt === 0) return null;
                     const rowCounts = {};
                     subjects.forEach(subj => {
                         topQuestions[subj].forEach(q => {
                             const cSet = q.byCampus.get(campusName);
-                            rowCounts[q.label] = cSet ? cSet.size : 0;
+                            rowCounts[q.label] = cSet ? countMatching(cSet) : 0;
                         });
                     });
                     return {
                         campus: campusName,
-                        studentCount: studSet.size,
+                        studentCount: studCnt,
                         counts: rowCounts
                     };
                 })
+                .filter(Boolean)
                 .sort((a, b) => (b.studentCount !== a.studentCount ? b.studentCount - a.studentCount : a.campus.localeCompare(b.campus)));
+
+            const summaryTotalStudents = campuses.reduce((acc, c) => acc + c.studentCount, 0);
 
             const cleanDate = tEntry.examDate ? `${tEntry.examDate}_` : '';
             const cleanStream = tEntry.stream ? `${tEntry.stream}_` : '';
@@ -2395,7 +2420,7 @@ app.get('/api/erp/neet-micro', async (req, res) => {
                 totalStudents: students.length,
                 students: formattedStudents,
                 imageSummary: {
-                    totalStudents: students.length,
+                    totalStudents: summaryTotalStudents,
                     subjects: {
                         BOTANY: topQuestions.BOTANY.map(q => ({ label: q.label, totalCount: q.totalCount })),
                         ZOOLOGY: topQuestions.ZOOLOGY.map(q => ({ label: q.label, totalCount: q.totalCount })),

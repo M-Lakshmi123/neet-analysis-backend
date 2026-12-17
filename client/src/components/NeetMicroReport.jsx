@@ -481,10 +481,11 @@ const NeetMicroReport = ({ filters }) => {
     const [testsData, setTestsData] = useState([]);
     const [activeTab, setActiveTab] = useState('excel'); // 'excel' | 'image'
     const [selectedTestIdx, setSelectedTestIdx] = useState(0);
+    const [minTot, setMinTot] = useState(''); // '' = All, or numeric threshold e.g. '600'
     const [loading, setLoading] = useState(false);
     const [modal, setModal] = useState({ isOpen: false, type: 'info', title: '', message: '' });
 
-    const fetchData = async () => {
+    const fetchData = async (overrideMinTot = minTot) => {
         if (!filters.test || filters.test.length === 0) {
             setModal({
                 isOpen: true,
@@ -498,6 +499,9 @@ const NeetMicroReport = ({ filters }) => {
         setLoading(true);
         try {
             const params = buildQueryParams(filters);
+            if (overrideMinTot !== '' && overrideMinTot !== null && !isNaN(Number(overrideMinTot))) {
+                params.append('minTot', String(overrideMinTot).trim());
+            }
             const response = await fetch(`${API_URL}/api/erp/neet-micro?${params.toString()}`);
             if (!response.ok) throw new Error('Failed to fetch NEET(Micro) report data');
             const result = await response.json();
@@ -523,16 +527,16 @@ const NeetMicroReport = ({ filters }) => {
         }
     };
 
-    // Auto-fetch whenever filters change and at least one test is selected
+    // Auto-fetch whenever filters or TOT threshold change and at least one test is selected
     useEffect(() => {
         if (filters.test && filters.test.length > 0) {
-            fetchData();
+            fetchData(minTot);
         } else {
             setTestsData([]);
             setSelectedTestIdx(0);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [JSON.stringify(filters)]);
+    }, [JSON.stringify(filters), minTot]);
 
     const activeTest = useMemo(() => {
         if (testsData.length === 0) return null;
@@ -665,6 +669,70 @@ const NeetMicroReport = ({ filters }) => {
                 </div>
 
                 <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <div
+                        style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            background: '#f8fafc',
+                            padding: '4px 8px',
+                            borderRadius: '8px',
+                            border: '1px solid #cbd5e1'
+                        }}
+                    >
+                        <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#334155', whiteSpace: 'nowrap' }}>
+                            TOT &ge;
+                        </span>
+                        <select
+                            value={['', '600', '650', '550', '500'].includes(minTot) ? minTot : 'custom'}
+                            onChange={(e) => {
+                                const val = e.target.value;
+                                if (val === 'custom') {
+                                    if (['', '600', '650', '550', '500'].includes(minTot)) setMinTot('600');
+                                } else {
+                                    setMinTot(val);
+                                }
+                            }}
+                            style={{
+                                padding: '4px 8px',
+                                borderRadius: '6px',
+                                border: '1px solid #cbd5e1',
+                                fontWeight: 600,
+                                fontSize: '0.8rem',
+                                background: '#fff'
+                            }}
+                        >
+                            <option value="">All</option>
+                            <option value="600">&ge; 600</option>
+                            <option value="650">&ge; 650</option>
+                            <option value="550">&ge; 550</option>
+                            <option value="500">&ge; 500</option>
+                            <option value="custom">Custom</option>
+                        </select>
+                        <input
+                            type="number"
+                            min="0"
+                            max="720"
+                            placeholder="e.g. 600"
+                            value={minTot}
+                            onChange={(e) => setMinTot(e.target.value)}
+                            style={{
+                                width: '76px',
+                                padding: '4px 8px',
+                                borderRadius: '6px',
+                                border: '1px solid #cbd5e1',
+                                fontWeight: 600,
+                                fontSize: '0.8rem',
+                                background: '#fff'
+                            }}
+                        />
+                        {activeTest && (
+                            <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#4f46e5', whiteSpace: 'nowrap' }}>
+                                ({activeTest.totalStudents})
+                            </span>
+                        )}
+                    </div>
+
                     {testsData.length > 1 && (
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                             <span style={{ fontSize: '0.8rem', fontWeight: 600, color: '#475569' }}>Test:</span>
@@ -691,7 +759,7 @@ const NeetMicroReport = ({ filters }) => {
 
                     <button
                         className="btn-primary"
-                        onClick={fetchData}
+                        onClick={() => fetchData(minTot)}
                         style={{ backgroundColor: '#6366f1', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
                     >
                         <RefreshCw size={15} />
